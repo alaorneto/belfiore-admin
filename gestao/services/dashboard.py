@@ -106,11 +106,10 @@ def card(titulo, valor, anterior, icone, detalhe=None):
     }
 
 
-def serie_mensal(referencia, meses=4):
+def serie_mensal(referencia, meses=6):
     inicio_base = primeiro_dia_mes(adicionar_meses(referencia, -(meses - 1)))
     pontos = []
-    
-    # Primeira passada: coletar todos os dados
+
     for indice in range(meses):
         inicio = adicionar_meses(inicio_base, indice)
         fim = adicionar_meses(inicio, 1)
@@ -118,23 +117,18 @@ def serie_mensal(referencia, meses=4):
         vendas_data = vendas_no_periodo(inicio, fim)
         vendas = vendas_data["receita"]
         lucro = vendas_data["lucro"]
-        
+
         pontos.append({
             "label": formats.date_format(inicio, "M/Y"),
             "compras": compras,
             "vendas": vendas,
             "lucro": lucro,
         })
-    
-    # Reorganizar em ordem decrescente (mais recente primeiro)
-    pontos.reverse()
-    
-    # Encontrar o máximo global entre todas as células
+
     maior_valor = Decimal("0")
     for ponto in pontos:
         maior_valor = max(maior_valor, ponto["compras"], ponto["vendas"], ponto["lucro"])
-    
-    # Segunda passada: formatar e calcular percentuais com base no máximo global
+
     for ponto in pontos:
         ponto["compras_formatado"] = dinheiro(ponto["compras"])
         ponto["vendas_formatado"] = dinheiro(ponto["vendas"])
@@ -353,42 +347,41 @@ def proximos_vencimentos_table(linhas):
     }
 
 
+def valor_grafico(valor):
+    return None if Decimal(valor or "0") == 0 else float(valor)
+
+
+def dataset_barra_mensal(label, pontos, chave, cor):
+    return {
+        "label": label,
+        "data": [valor_grafico(ponto[chave]) for ponto in pontos],
+        "backgroundColor": cor,
+        "borderColor": cor,
+        "grouped": True,
+        "categoryPercentage": 0.7,
+        "barPercentage": 0.75,
+        "maxBarThickness": 14,
+        "borderRadius": 2,
+        "borderSkipped": "start",
+        "minBarLength": 3,
+        "maxTicksXLimit": 4,
+        "displayYAxis": True,
+    }
+
+
 def serie_mensal_chart(pontos):
     return json.dumps({
         "labels": [ponto["label"] for ponto in pontos],
         "datasets": [
-            {
-                "label": "Compras",
-                "data": [float(ponto["compras"]) for ponto in pontos],
-                "backgroundColor": "rgb(220, 38, 38)",
-                "borderColor": "rgb(220, 38, 38)",
-                "minBarLength": 3,
-                "maxTicksXLimit": 4,
-                "displayYAxis": True,
-            },
-            {
-                "label": "Receita",
-                "data": [float(ponto["vendas"]) for ponto in pontos],
-                "backgroundColor": "rgb(22, 163, 74)",
-                "borderColor": "rgb(22, 163, 74)",
-                "minBarLength": 3,
-                "maxTicksXLimit": 4,
-                "displayYAxis": True,
-            },
-            {
-                "label": "Lucro",
-                "data": [float(ponto["lucro"]) for ponto in pontos],
-                "backgroundColor": "rgb(37, 99, 235)",
-                "borderColor": "rgb(37, 99, 235)",
-                "minBarLength": 3,
-                "maxTicksXLimit": 4,
-                "displayYAxis": True,
-            },
+            dataset_barra_mensal("Compras", pontos, "compras", "rgb(220, 38, 38)"),
+            dataset_barra_mensal("Receita", pontos, "vendas", "rgb(22, 163, 74)"),
+            dataset_barra_mensal("Lucro", pontos, "lucro", "rgb(37, 99, 235)"),
         ],
     })
 
 
 def serie_mensal_table(pontos):
+    linhas = list(reversed(pontos))
     return {
         "headers": ["Mês", "Compras", "Receita de vendas", "Lucro bruto"],
         "rows": [
@@ -398,7 +391,7 @@ def serie_mensal_table(pontos):
                 dinheiro_html(ponto["vendas"]),
                 dinheiro_html(ponto["lucro"]),
             ]
-            for ponto in pontos
+            for ponto in linhas
         ],
     }
 

@@ -11,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db.models.deletion import ProtectedError
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import formats, timezone
 
 from .admin import CompraItemAdminForm, DecimalInput, PerdaEstoqueAdminForm, ProdutoAdmin, unidade_automatica_view
 from .services.dashboard import dashboard_context
@@ -1050,13 +1050,25 @@ class AdminEndpointTests(GestaoBaseTestCase):
         contexto = dashboard_context()
 
         receita_card = next(card for card in contexto["cards"] if card["titulo"] == "Receita de vendas")
+        dados_grafico = json.loads(contexto["serie_mensal_chart"])
         self.assertEqual(receita_card["valor"], Decimal("20.00000000"))
         self.assertEqual(contexto["operacao"]["vendas"], 1)
         self.assertEqual(contexto["serie_mensal_table"]["headers"], ["Mês", "Compras", "Receita de vendas", "Lucro bruto"])
         self.assertIn("R$</span><span class=\"money-cell__value\">20,00", str(contexto["serie_mensal_table"]["rows"][0][2]))
+        self.assertTrue(all(dataset["grouped"] for dataset in dados_grafico["datasets"]))
+        self.assertTrue(all(dataset["borderRadius"] == 2 for dataset in dados_grafico["datasets"]))
+        self.assertEqual(len(dados_grafico["labels"]), 6)
+        self.assertEqual(dados_grafico["labels"][-1], formats.date_format(timezone.localdate().replace(day=1), "M/Y"))
+        self.assertEqual(dados_grafico["datasets"][1]["data"][-1], 20.0)
         self.assertIn("2,00", contexto["produtos_mais_vendidos"][0]["quantidade"])
         self.assertIn("un", contexto["produtos_mais_vendidos"][0]["quantidade"])
         self.assertEqual(contexto["produtos_mais_vendidos"][0]["receita"], "R$ 20,00")
+
+    def test_dashboard_nao_desenha_barras_para_meses_sem_valor(self):
+        contexto = dashboard_context()
+        dados_grafico = json.loads(contexto["serie_mensal_chart"])
+
+        self.assertTrue(all(valor is None for dataset in dados_grafico["datasets"] for valor in dataset["data"]))
 
     def test_dashboard_exibe_resumo_mensal_com_receita_e_lucro_mesmo_com_compras_maiores(self):
         self.comprar_ingrediente(self.farinha, "1000", "1000.00", "2026-06-01", data=str(timezone.localdate()))
