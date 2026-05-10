@@ -1,0 +1,74 @@
+body.change-form label[for="id_rendimento_unidade"] {
+    display: none;
+}
+
+body.change-form .field-rendimento_unidade,
+body.change-form .form-row:has(.receita-rendimento-unidade-field--hidden):not(:has(#id_rendimento_quantidade)) {
+    border: 0 !important;
+    display: none !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+}
+
+body.change-form .receita-rendimento-field {
+    width: 100%;
+}
+
+body.change-form .receita-rendimento-row {
+    border-bottom: 0 !important;
+    position: relative;
+    width: 100%;
+}
+
+body.change-form .receita-rendimento-row::after {
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+    bottom: 0;
+    content: "";
+    left: 0;
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+}
+
+body.change-form .receita-rendimento-controls {
+    align-items: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+    max-width: 28rem;
+    width: 100%;
+}
+
+body.change-form .receita-rendimento-controls > * {
+    min-width: 0;
+    width: 100%;
+}
+
+body.change-form .receita-rendimento-controls #id_rendimento_quantidade {
+    width: 100%;
+}
+
+body.change-form .receita-rendimento-unidade-widget {
+    position: relative;
+}
+
+body.change-form .receita-rendimento-unidade-widget select,
+body.change-form .receita-rendimento-unidade-widget .select2,
+body.change-form .receita-rendimento-unidade-widget .select2-container {
+    max-width: none !important;
+    width: 100% !important;
+}
+
+body.change-form .receita-rendimento-unidade-field--hidden {
+    border: 0 !important;
+    display: none !important;
+    padding: 0 !important;
+}
+
+body.change-form .field-unidade_automatica [data-receita-unidade-display] {
+    white-space: nowrap;
+}
+
+body.change-form .field-custo_formatado [data-receita-custo-display] {
+    white-space: nowrap;
+}

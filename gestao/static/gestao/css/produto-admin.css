@@ -1,0 +1,21 @@
+body.change-form .field-unidade_automatica [data-produto-unidade-display],
+body.change-form .field-custo_formatado [data-produto-custo-display],
+body.change-form .field-valor_formatado [data-produto-custo-display] {
+    white-space: nowrap;
+}
+
+body.change-form .produto-resumo-custos {
+    margin-top: 1rem;
+}
+
+body.change-form .produto-resumo-custos .field-custo_componentes_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-custo_trabalho_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-subtotal_pre_adicionais_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-total_adicionais_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-subtotal_pos_adicionais_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-preco_sugerido_formatado [data-produto-resumo-display],
+body.change-form .produto-resumo-custos .field-preco_venda_formatado [data-produto-resumo-display],
+body.change-form [data-produto-summary] {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}

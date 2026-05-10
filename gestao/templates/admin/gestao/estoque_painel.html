@@ -1,0 +1,96 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'gestao/css/estoque-admin.css' %}?v=3">
+{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<script src="{% static 'gestao/js/estoque-admin.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="estoque-painel" data-estoque-tabs>
+    <div class="estoque-tabs" role="tablist" aria-label="Tipos de estoque">
+        {% for grupo in grupos %}
+            <button
+                class="estoque-tab"
+                type="button"
+                role="tab"
+                data-estoque-tab="estoque-{{ grupo.tipo }}"
+                aria-controls="estoque-{{ grupo.tipo }}"
+                aria-selected="{% if forloop.first %}true{% else %}false{% endif %}"
+            >
+                <span class="material-symbols-outlined md-18">{{ grupo.icone }}</span>
+                {{ grupo.titulo }}
+            </button>
+        {% endfor %}
+    </div>
+
+    {% for grupo in grupos %}
+        <section class="estoque-card" id="estoque-{{ grupo.tipo }}" role="tabpanel" data-estoque-panel{% if not forloop.first %} hidden{% endif %}>
+            <div class="flex flex-col gap-4 mb-4 sm:flex-row empty:hidden lg:border lg:border-base-200 lg:dark:border-base-800 lg:-mb-8 lg:p-3 lg:pb-11 lg:rounded-t-default">
+                <div class="bg-white border border-base-200 flex flex-row items-center px-3 rounded-default relative shadow-xs w-full focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-primary-600 lg:w-96 dark:bg-base-900 dark:border-base-700">
+                    <button class="flex items-center focus:outline-hidden" type="button" tabindex="-1">
+                        <span class="material-symbols-outlined md-18 text-base-400 dark:text-base-500">search</span>
+                    </button>
+                    <input
+                        class="grow font-medium min-w-0 overflow-hidden p-2 placeholder-font-subtle-light truncate focus:outline-hidden dark:bg-base-900 dark:placeholder-font-subtle-dark dark:text-font-default-dark"
+                        data-estoque-search="#estoque-{{ grupo.tipo }}"
+                        placeholder="Buscar em {{ grupo.titulo|lower }}"
+                        type="search"
+                    >
+                </div>
+            </div>
+
+            <div class="lg:rounded-b-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900" data-simplebar data-simplebar-auto-hide="false">
+                <table class="result-list block border-base-200 border-spacing-none border-separate w-full lg:table estoque-table">
+                    <colgroup>
+                        <col class="estoque-table__item">
+                        <col class="estoque-table__quantity">
+                        <col class="estoque-table__detail">
+                    </colgroup>
+                    <thead>
+                        <tr class="bg-base-50 dark:bg-base-900">
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="0" type="button">Item <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02] estoque-number">
+                                <button class="estoque-sort" data-estoque-sort="1" data-estoque-sort-type="number" type="button">Quantidade <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02] estoque-table__detail estoque-number">Detalhe</th>
+                        </tr>
+                    </thead>
+                    {% for linha in grupo.linhas %}
+                        <tbody class="block relative lg:table-row-group {% cycle '' 'bg-base-50 dark:bg-white/[.02]' %}">
+                            <tr class="data-row block border border-base-200 mb-3 relative rounded-default lg:table-row lg:border-none lg:mb-0 lg:rounded-none dark:border-base-800" data-estoque-row data-estoque-text="{{ linha.nome|lower }} {{ linha.quantidade_com_unidade|lower }}">
+                                <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto first:border-t-0 lg:first:border-t lg:before:hidden dark:before:text-font-important-dark" data-label="Item">
+                                    <a class="text-font-important-light dark:text-font-important-dark" href="{{ linha.detalhe_url }}">
+                                        {{ linha.nome }}
+                                    </a>
+                                </td>
+                                <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-number" data-label="Quantidade" data-sort="{{ linha.quantidade }}">{{ linha.quantidade_html }}</td>
+                                <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-table__detail estoque-number" data-label="Detalhe">
+                                    <a class="inline-flex items-center justify-end text-font-important-light dark:text-font-important-dark" href="{{ linha.detalhe_url }}" title="Ver lotes">
+                                        <span class="material-symbols-outlined md-18">chevron_right</span>
+                                    </a>
+                                </td>
+                            </tr>
+                        </tbody>
+                    {% empty %}
+                        <tbody class="block relative lg:table-row-group">
+                            <tr class="estoque-table__row">
+                                <td class="px-3 py-3 text-font-subtle-light dark:text-font-subtle-dark" colspan="3">
+                                    Nenhum item com estoque cadastrado.
+                                </td>
+                            </tr>
+                        </tbody>
+                    {% endfor %}
+                </table>
+            </div>
+        </section>
+    {% endfor %}
+</div>
+{% endblock %}

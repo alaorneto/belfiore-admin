@@ -1,0 +1,1949 @@
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+from django import forms
+from django.contrib import admin
+from django.contrib.admin.actions import delete_selected
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models.deletion import ProtectedError
+from django.http import HttpResponseRedirect
+from django.http import Http404
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils import formats
+from django.utils.html import format_html
+from django.utils.http import unquote
+from unfold.admin import ModelAdmin as UnfoldModelAdmin
+from unfold.admin import TabularInline as UnfoldTabularInline
+from .unfold_filters import (
+    AutocompleteSelectFilter,
+    BooleanRadioFilter,
+    ChoicesDropdownFilter,
+    RangeDateFilter,
+    RangeDateTimeFilter,
+    RelatedDropdownFilter,
+)
+from unfold.decorators import action
+from unfold.enums import ActionVariant
+from unfold.widgets import UnfoldAdminSelect2Widget, UnfoldAdminTextInputWidget
+
+from .services.dashboard import dashboard_context
+from .services.estoque import detalhe_estoque, grupos_estoque
+from .utils.formatacao import (
+    dinheiro_html,
+    formatar_codigo_lote,
+    formatar_cpf,
+    formatar_data_br,
+    formatar_dinheiro,
+    formatar_lote,
+    formatar_percentual,
+    formatar_quantidade,
+    formatar_telefone,
+    numero_html,
+    quantidade_html,
+    sigla_unidade,
+)
+from .models import (
+    CategoriaConsumivel,
+    CategoriaIngrediente,
+    Cliente,
+    Compra,
+    CompraItem,
+    Consumivel,
+    ApresentacaoConsumivel,
+    ApresentacaoIngrediente,
+    Fornecedor,
+    Ingrediente,
+    LoteConsumivel,
+    LoteIngrediente,
+    LoteProduto,
+    LoteReceita,
+    PerdaEstoque,
+    Produto,
+    ProdutoAdicionalPercentual,
+    ProdutoConsumivel,
+    ProdutoIngrediente,
+    ProdutoReceita,
+    ProdutoTrabalho,
+    ProducaoConsumoConsumivel,
+    ProducaoConsumoIngrediente,
+    ProducaoConsumoReceita,
+    ProducaoProduto,
+    ProducaoReceita,
+    ProducaoReceitaConsumoIngrediente,
+    ProducaoReceitaConsumoReceita,
+    Profissional,
+    Receita,
+    ReceitaIngrediente,
+    ReceitaReceita,
+    ReceitaTrabalho,
+    ReservaVendaProduto,
+    StatusVenda,
+    TipoAdicionalProduto,
+    Venda,
+    VendaItem,
+)
+
+
+admin.site.site_header = "Belfiore - massas artesanais"
+admin.site.site_title = "Belfiore Admin"
+admin.site.index_title = "Belfiore - massas artesanais"
+
+
+def dashboard_view(request):
+    context = {
+        **admin.site.each_context(request),
+        "title": "Dashboard",
+        "dashboard": dashboard_context(),
+    }
+    return TemplateResponse(request, "admin/gestao/dashboard.html", context)
+
+
+def dinheiro(valor):
+    return formatar_dinheiro(valor)
+
+
+def unidade_lote(lote):
+    if getattr(lote, "ingrediente_id", None):
+        return lote.ingrediente.unidade
+    if getattr(lote, "consumivel_id", None):
+        return lote.consumivel.unidade
+    if getattr(lote, "receita_id", None):
+        return lote.receita.rendimento_unidade
+    if getattr(lote, "produto_id", None):
+        return "un"
+    return None
+
+
+def tipo_lote(lote):
+    if getattr(lote, "ingrediente_id", None):
+        return "ingrediente"
+    if getattr(lote, "consumivel_id", None):
+        return "consumivel"
+    if getattr(lote, "receita_id", None):
+        return "receita"
+    if getattr(lote, "produto_id", None):
+        return "produto"
+    return ""
+
+
+def estoque_lote_formatado(lote):
+    if not lote:
+        return "-"
+    return formatar_quantidade(lote.quantidade_disponivel, unidade_lote(lote))
+
+
+def decimal_parametro(valor):
+    if valor in (None, ""):
+        return Decimal("0")
+    texto = str(valor).strip().replace(".", "").replace(",", ".")
+    try:
+        return Decimal(texto)
+    except InvalidOperation:
+        return Decimal("0")
+
+
+class LocalizedAdminFieldsMixin:
+    formfield_overrides = {
+        models.DecimalField: {"localize": True},
+        models.DateField: {"localize": True},
+    }
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if isinstance(db_field, models.DecimalField):
+            attrs = {key: value for key, value in formfield.widget.attrs.items() if key not in {"class", "step"}}
+            formfield.widget = DecimalInput(attrs=attrs)
+            formfield.localize = True
+            formfield.widget.is_localized = True
+        elif isinstance(db_field, models.DateField):
+            formfield.localize = True
+            formfield.widget.is_localized = True
+        return formfield
+
+
+class ModelAdmin(LocalizedAdminFieldsMixin, UnfoldModelAdmin):
+    delete_confirmation_template = "admin/gestao/delete_confirmation.html"
+    delete_selected_confirmation_template = "admin/gestao/delete_selected_confirmation.html"
+    change_form_before_template = "admin/gestao/includes/change_form_alert.html"
+    list_filter_submit = True
+
+    def get_list_filter(self, request):
+        filtros = super().get_list_filter(request)
+        if filtros:
+            return filtros
+        if any(field.name == "criado_em" for field in self.model._meta.fields):
+            return [("criado_em", RangeDateTimeFilter)]
+        return filtros
+
+    def get_change_form_alert(self, request, obj=None):
+        return None
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        context["belfiore_admin_alert"] = self.get_change_form_alert(request, obj)
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if "delete_selected" in actions:
+            description = actions["delete_selected"][2]
+            actions["delete_selected"] = (type(self).delete_selected_com_aviso, "delete_selected", description)
+        return actions
+
+    def mensagem_exclusao_bloqueada(self, objeto=None, quantidade=None):
+        alvo = f'"{objeto}"' if objeto is not None else "os registros selecionados"
+        sufixo = ""
+        if quantidade:
+            sufixo = f" Foram encontrados {quantidade} vínculo(s) que impedem a remoção."
+        return (
+            f"Não foi possível excluir {alvo}, porque já foi utilizado ou está associado a outros registros. "
+            f"Para preservar o histórico de estoque, custos, compras, produções e vendas, essa operação não pode ser feita.{sufixo}"
+        )
+
+    def avisar_exclusao_bloqueada(self, request, objeto=None, quantidade=None):
+        self.message_user(
+            request,
+            self.mensagem_exclusao_bloqueada(objeto=objeto, quantidade=quantidade),
+            level=messages.ERROR,
+            extra_tags="belfiore-delete-blocked",
+        )
+
+    def url_retorno_exclusao_bloqueada(self, request, obj=None):
+        referer = request.META.get("HTTP_REFERER")
+        if referer and "/delete/" not in referer:
+            return referer
+        if obj and obj.pk:
+            return reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_change", args=[obj.pk])
+        return reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist")
+
+    def delete_view(self, request, object_id, extra_context=None):
+        obj = self.get_object(request, unquote(object_id))
+        if obj is not None:
+            _, _, perms_needed, protected = self.get_deleted_objects([obj], request)
+            if perms_needed or protected:
+                self.avisar_exclusao_bloqueada(request, objeto=obj, quantidade=len(protected) + len(perms_needed))
+                return HttpResponseRedirect(self.url_retorno_exclusao_bloqueada(request, obj))
+        try:
+            return super().delete_view(request, object_id, extra_context=extra_context)
+        except ProtectedError:
+            self.avisar_exclusao_bloqueada(request, objeto=obj)
+            return HttpResponseRedirect(self.url_retorno_exclusao_bloqueada(request, obj))
+
+    def delete_selected_com_aviso(self, request, queryset):
+        _, _, perms_needed, protected = self.get_deleted_objects(queryset, request)
+        if perms_needed or protected:
+            self.avisar_exclusao_bloqueada(request, quantidade=len(protected) + len(perms_needed))
+            return HttpResponseRedirect(request.get_full_path())
+        try:
+            return delete_selected(self, request, queryset)
+        except ProtectedError:
+            self.avisar_exclusao_bloqueada(request)
+            return HttpResponseRedirect(request.get_full_path())
+
+    delete_selected_com_aviso.allowed_permissions = ("delete",)
+    delete_selected_com_aviso.short_description = "Remover selecionados"
+
+
+class TabularInline(LocalizedAdminFieldsMixin, UnfoldTabularInline):
+    pass
+
+
+def receita_tem_uso_historico(receita):
+    return bool(receita and receita.tem_uso_historico())
+
+
+def produto_tem_uso_historico(produto):
+    return bool(produto and produto.tem_uso_historico())
+
+
+def compra_tem_uso_historico(compra):
+    if not compra or not compra.pk:
+        return False
+    for item in compra.itens.all():
+        lote = getattr(item, "lote_ingrediente", None) or getattr(item, "lote_consumivel", None)
+        if lote and (lote.quantidade_disponivel != lote.quantidade_inicial or lote.perdas.exists()):
+            return True
+    return False
+
+
+def venda_tem_uso_historico(venda):
+    return bool(venda and venda.pk and (venda.estoque_reservado or venda.status == StatusVenda.CANCELADA))
+
+
+def aviso_informativo_html(titulo, texto, link_texto=None, link_url=None):
+    link = ""
+    if link_texto and link_url:
+        link = format_html(
+            '<p class="mt-3"><a class="font-medium text-primary-700 hover:underline dark:text-primary-400" href="{}">{}</a></p>',
+            link_url,
+            link_texto,
+        )
+    return format_html(
+        '<div class="mb-6 flex gap-3 rounded-default bg-blue-500/10 p-3 text-sm text-blue-950 '
+        'dark:bg-blue-400/10 dark:text-blue-100">'
+        '<span class="material-symbols-outlined md-18 shrink-0 text-blue-700 dark:text-blue-300">info</span>'
+        '<div><p class="font-semibold">{}</p><p class="mt-1">{}</p>{}</div>'
+        "</div>",
+        titulo,
+        texto,
+        link,
+    )
+
+
+class InlineBloqueiaSePaiUsado:
+    def pai_bloqueado(self, obj):
+        return False
+
+    def has_add_permission(self, request, obj=None):
+        return False if self.pai_bloqueado(obj) else super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return False if self.pai_bloqueado(obj) else super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return False if self.pai_bloqueado(obj) else super().has_delete_permission(request, obj)
+
+
+class ReceitaInlineBloqueada(InlineBloqueiaSePaiUsado):
+    def pai_bloqueado(self, obj):
+        return receita_tem_uso_historico(obj)
+
+
+class ProdutoInlineBloqueada(InlineBloqueiaSePaiUsado):
+    def pai_bloqueado(self, obj):
+        return produto_tem_uso_historico(obj)
+
+
+class CompraInlineBloqueada(InlineBloqueiaSePaiUsado):
+    def pai_bloqueado(self, obj):
+        return compra_tem_uso_historico(obj)
+
+
+class VendaInlineBloqueada(InlineBloqueiaSePaiUsado):
+    def pai_bloqueado(self, obj):
+        return venda_tem_uso_historico(obj)
+
+
+class MoneyInput(UnfoldAdminTextInputWidget):
+    template_name = "gestao/widgets/money_input.html"
+
+
+class DecimalInput(UnfoldAdminTextInputWidget):
+    input_type = "text"
+
+    def format_value(self, value):
+        if isinstance(value, Decimal):
+            value = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return formats.number_format(value, decimal_pos=2, force_grouping=True)
+        return super().format_value(value)
+
+
+class ClienteAdminForm(forms.ModelForm):
+    class Meta:
+        model = Cliente
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "cpf" in self.fields:
+            self.fields["cpf"].label = "CPF"
+        if self.instance and self.instance.pk and not self.is_bound:
+            if "telefone" in self.fields:
+                self.initial["telefone"] = formatar_telefone(self.instance.telefone)
+            if "cpf" in self.fields:
+                self.initial["cpf"] = formatar_cpf(self.instance.cpf)
+
+    def clean_cpf(self):
+        cpf = self.cleaned_data.get("cpf")
+        return cpf.upper() if cpf else cpf
+
+
+class FornecedorAdminForm(forms.ModelForm):
+    class Meta:
+        model = Fornecedor
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk and not self.is_bound and "telefone" in self.fields:
+            self.initial["telefone"] = formatar_telefone(self.instance.telefone)
+
+
+class PerdaEstoqueAdminForm(forms.ModelForm):
+    TIPO_INGREDIENTE = "ingrediente"
+    TIPO_CONSUMIVEL = "consumivel"
+    TIPO_RECEITA = "receita"
+    TIPO_PRODUTO = "produto"
+
+    LOTE_POR_TIPO = {
+        TIPO_INGREDIENTE: "lote_ingrediente",
+        TIPO_CONSUMIVEL: "lote_consumivel",
+        TIPO_RECEITA: "lote_receita",
+        TIPO_PRODUTO: "lote_produto",
+    }
+
+    tipo_item = forms.ChoiceField(
+        label="Tipo do item",
+        choices=[
+            ("", "Selecione o tipo do item"),
+            (TIPO_INGREDIENTE, "Ingrediente"),
+            (TIPO_CONSUMIVEL, "Consumível"),
+            (TIPO_RECEITA, "Receita"),
+            (TIPO_PRODUTO, "Produto"),
+        ],
+        required=False,
+        widget=UnfoldAdminSelect2Widget(attrs={"data-perda-tipo": "true", "data-minimum-results-for-search": "Infinity"}),
+    )
+    estoque_atual = forms.CharField(
+        label="Quantidade atual em estoque",
+        required=False,
+        disabled=True,
+        widget=UnfoldAdminTextInputWidget(attrs={"data-perda-estoque-atual": "true"}),
+    )
+
+    class Meta:
+        model = PerdaEstoque
+        fields = "__all__"
+
+    class Media:
+        js = (
+            "admin/js/vendor/jquery/jquery.js",
+            "admin/js/vendor/select2/select2.full.js",
+            "admin/js/jquery.init.js",
+            "unfold/js/select2.init.js",
+            "gestao/js/perda-estoque-admin.js",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for tipo, field_name in self.LOTE_POR_TIPO.items():
+            self.fields[field_name].label = "Lote"
+            self.fields[field_name].required = False
+            self.fields[field_name].widget.attrs["data-perda-lote-field"] = tipo
+
+        tipo_inicial = self.data.get("tipo_item") if self.is_bound else tipo_lote(self.instance.lote)
+        self.fields["tipo_item"].initial = tipo_inicial
+        self.fields["estoque_atual"].initial = estoque_lote_formatado(self.instance.lote)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        tipo_item = cleaned_data.get("tipo_item")
+        field_name = self.LOTE_POR_TIPO.get(tipo_item)
+
+        if not field_name:
+            self.add_error("tipo_item", "Selecione o tipo do item.")
+            return cleaned_data
+
+        lote_selecionado = cleaned_data.get(field_name)
+        for other_field in self.LOTE_POR_TIPO.values():
+            if other_field != field_name:
+                cleaned_data[other_field] = None
+
+        if not lote_selecionado:
+            self.add_error(field_name, "Selecione o lote.")
+
+        return cleaned_data
+
+
+class ApresentacaoSelect(UnfoldAdminSelect2Widget):
+    def __init__(self, *args, apresentacoes=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apresentacoes = apresentacoes or {}
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex=subindex, attrs=attrs)
+        if value:
+            apresentacao = self.apresentacoes.get(str(value))
+            if apresentacao:
+                option["attrs"]["data-estoque-quantidade"] = format(apresentacao["quantidade"], "f")
+                option["attrs"]["data-estoque-unidade"] = apresentacao["unidade"]
+        return option
+
+
+class CompraItemAdminForm(forms.ModelForm):
+    TIPO_INGREDIENTE = "ingrediente"
+    TIPO_CONSUMIVEL = "consumivel"
+
+    tipo_item = forms.ChoiceField(
+        label="Tipo do item",
+        choices=[
+            ("", "Selecione o tipo do item"),
+            (TIPO_INGREDIENTE, "Ingrediente"),
+            (TIPO_CONSUMIVEL, "Consumível"),
+        ],
+        required=False,
+        widget=UnfoldAdminSelect2Widget(
+            attrs={"data-minimum-results-for-search": "Infinity"},
+        ),
+    )
+
+    class Meta:
+        model = CompraItem
+        fields = "__all__"
+        widgets = {
+            "preco_unitario": MoneyInput(),
+        }
+
+    class Media:
+        css = {"all": ("gestao/css/compra-item-admin.css",)}
+        js = (
+            "admin/js/vendor/jquery/jquery.js",
+            "admin/js/vendor/select2/select2.full.js",
+            "admin/js/jquery.init.js",
+            "unfold/js/select2.init.js",
+            "gestao/js/compra-item-admin.js",
+        )
+
+    def aplicar_widget_apresentacao(self, field_name, apresentacoes):
+        field = self.fields[field_name]
+        attrs = {}
+        if hasattr(field.widget, "widget"):
+            attrs.update(field.widget.widget.attrs)
+        else:
+            attrs.update(field.widget.attrs)
+
+        widget = ApresentacaoSelect(apresentacoes=apresentacoes)
+        widget.attrs.update(attrs)
+        widget.attrs["data-theme"] = "admin-autocomplete"
+        widget.attrs["class"] = " ".join(
+            [
+                "unfold-admin-autocomplete",
+                *(class_name for class_name in widget.attrs.get("class", "").split() if class_name != "unfold-admin-autocomplete"),
+            ]
+        )
+        widget.choices = field.choices
+
+        if hasattr(field.widget, "widget"):
+            field.widget.widget = widget
+        else:
+            field.widget = widget
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "ingrediente_apresentacao" in self.fields:
+            self.fields["ingrediente_apresentacao"].label = "Item"
+            self.fields["ingrediente_apresentacao"].queryset = (
+                ApresentacaoIngrediente.objects.filter(ativo=True).select_related("ingrediente")
+            )
+        if "consumivel_apresentacao" in self.fields:
+            self.fields["consumivel_apresentacao"].label = "Item"
+            self.fields["consumivel_apresentacao"].queryset = (
+                ApresentacaoConsumivel.objects.filter(ativo=True).select_related("consumivel")
+            )
+        if "quantidade" in self.fields:
+            self.fields["quantidade"].label = "Quantidade"
+        if "preco_unitario" in self.fields:
+            self.fields["preco_unitario"].label = "Preço unitário"
+        for field_name in ["quantidade", "preco_unitario"]:
+            if field_name in self.fields:
+                self.fields[field_name].localize = True
+                self.fields[field_name].widget.is_localized = True
+        if "ingrediente_apresentacao" in self.fields:
+            self.aplicar_widget_apresentacao(
+                "ingrediente_apresentacao",
+                {
+                    str(apresentacao.pk): {
+                        "quantidade": apresentacao.quantidade_estoque_para_compra(1),
+                        "unidade": apresentacao.ingrediente.unidade,
+                    }
+                    for apresentacao in self.fields["ingrediente_apresentacao"].queryset
+                },
+            )
+
+        if "consumivel_apresentacao" in self.fields:
+            self.aplicar_widget_apresentacao(
+                "consumivel_apresentacao",
+                {
+                    str(apresentacao.pk): {
+                        "quantidade": apresentacao.quantidade_estoque_para_compra(1),
+                        "unidade": apresentacao.consumivel.unidade,
+                    }
+                    for apresentacao in self.fields["consumivel_apresentacao"].queryset
+                },
+            )
+        if self.instance and self.instance.pk and "tipo_item" in self.fields:
+            if self.instance.ingrediente_apresentacao_id:
+                self.fields["tipo_item"].initial = self.TIPO_INGREDIENTE
+            elif self.instance.consumivel_apresentacao_id:
+                self.fields["tipo_item"].initial = self.TIPO_CONSUMIVEL
+
+    def clean(self):
+        cleaned_data = super().clean()
+        tipo_item = cleaned_data.get("tipo_item")
+        ingrediente_apresentacao = cleaned_data.get("ingrediente_apresentacao")
+        consumivel_apresentacao = cleaned_data.get("consumivel_apresentacao")
+
+        campos_relevantes = {
+            "tipo_item",
+            "ingrediente_apresentacao",
+            "consumivel_apresentacao",
+            "quantidade",
+            "preco_unitario",
+            "data_validade",
+        }
+        if not self.instance.pk and not any(campo in self.changed_data for campo in campos_relevantes):
+            return cleaned_data
+
+        if tipo_item == self.TIPO_INGREDIENTE:
+            cleaned_data["consumivel_apresentacao"] = None
+            if not ingrediente_apresentacao:
+                self.add_error("ingrediente_apresentacao", "Selecione a apresentação do ingrediente.")
+        elif tipo_item == self.TIPO_CONSUMIVEL:
+            cleaned_data["ingrediente_apresentacao"] = None
+            if not consumivel_apresentacao:
+                self.add_error("consumivel_apresentacao", "Selecione a apresentação do consumível.")
+        elif ingrediente_apresentacao and not consumivel_apresentacao:
+            cleaned_data["tipo_item"] = self.TIPO_INGREDIENTE
+        elif consumivel_apresentacao and not ingrediente_apresentacao:
+            cleaned_data["tipo_item"] = self.TIPO_CONSUMIVEL
+        else:
+            self.add_error("tipo_item", "Selecione se o item é ingrediente ou consumível.")
+
+        return cleaned_data
+
+
+class CompraItemInline(CompraInlineBloqueada, TabularInline):
+    model = CompraItem
+    form = CompraItemAdminForm
+    extra = 1
+    readonly_fields = ["total", "quantidade_estoque"]
+    fields = [
+        "tipo_item",
+        "ingrediente_apresentacao",
+        "consumivel_apresentacao",
+        "quantidade",
+        "quantidade_estoque",
+        "identificador_lote",
+        "data_validade",
+        "preco_unitario",
+        "total",
+    ]
+
+    readonly_display_fields = [
+        "tipo_item",
+        "ingrediente_apresentacao",
+        "consumivel_apresentacao",
+        "quantidade_formatada",
+        "quantidade_estoque",
+        "identificador_lote_formatado",
+        "data_validade",
+        "preco_unitario_formatado",
+        "total",
+    ]
+
+    def get_fields(self, request, obj=None):
+        if compra_tem_uso_historico(obj):
+            return self.readonly_display_fields
+        return super().get_fields(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if compra_tem_uso_historico(obj):
+            return self.readonly_display_fields
+        return super().get_readonly_fields(request, obj)
+
+    @admin.display(description="Total")
+    def total(self, obj):
+        return dinheiro_html(obj.total)
+
+    @admin.display(description="Entrada no estoque")
+    def quantidade_estoque(self, obj):
+        if not obj or not obj.item:
+            return "-"
+        return quantidade_html(obj.quantidade_estoque, obj.item.unidade)
+
+    @admin.display(description="Quantidade comprada", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return numero_html(obj.quantidade)
+
+    @admin.display(description="Preço unitário", ordering="preco_unitario")
+    def preco_unitario_formatado(self, obj):
+        return dinheiro_html(obj.preco_unitario)
+
+    @admin.display(description="Lote", ordering="identificador_lote")
+    def identificador_lote_formatado(self, obj):
+        lote = getattr(obj, "lote_ingrediente", None) or getattr(obj, "lote_consumivel", None)
+        if lote:
+            return formatar_lote(lote)
+        return formatar_codigo_lote(obj.identificador_lote, obj.pk)
+
+
+@admin.register(Compra)
+class CompraAdmin(ModelAdmin):
+    list_display = ["data_aquisicao", "fornecedor", "total_formatado"]
+    list_filter = [("data_aquisicao", RangeDateFilter), ("fornecedor", AutocompleteSelectFilter)]
+    search_fields = ["fornecedor__nome", "fornecedor__identificador"]
+    autocomplete_fields = ["fornecedor"]
+    inlines = [CompraItemInline]
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if compra_tem_uso_historico(obj):
+            for field in ["fornecedor", "data_aquisicao", "observacoes"]:
+                if field not in readonly_fields:
+                    readonly_fields.append(field)
+        return readonly_fields
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if change and compra_tem_uso_historico(obj) and form.changed_data:
+            messages.error(request, "Esta compra já possui uso histórico no estoque e não pode ser alterada.")
+            return
+        super().save_model(request, obj, form, change)
+
+    def get_change_form_alert(self, request, obj=None):
+        if not compra_tem_uso_historico(obj):
+            return None
+        return aviso_informativo_html(
+            "Esta compra já alimentou estoque que foi consumido ou ajustado.",
+            "Por consistência de saldo e custo histórico, ela não pode ser alterada nem removida.",
+        )
+
+    @admin.display(description="Total")
+    def total_formatado(self, obj):
+        return dinheiro_html(obj.total)
+
+
+@admin.register(CompraItem)
+class CompraItemAdmin(ModelAdmin):
+    form = CompraItemAdminForm
+    list_display = [
+        "compra",
+        "apresentacao",
+        "identificador_lote_formatado",
+        "quantidade_formatada",
+        "quantidade_estoque",
+        "preco_unitario_formatado",
+        "data_validade",
+        "total",
+    ]
+    list_filter = [("data_validade", RangeDateFilter), ("compra__data_aquisicao", RangeDateFilter)]
+    search_fields = [
+        "ingrediente_apresentacao__ingrediente__nome",
+        "ingrediente_apresentacao__nome",
+        "consumivel_apresentacao__consumivel__nome",
+        "consumivel_apresentacao__nome",
+        "compra__fornecedor__nome",
+    ]
+    autocomplete_fields = ["compra", "ingrediente_apresentacao", "consumivel_apresentacao"]
+    fields = [
+        "compra",
+        "tipo_item",
+        "ingrediente_apresentacao",
+        "consumivel_apresentacao",
+        "identificador_lote",
+        "quantidade",
+        "quantidade_estoque",
+        "preco_unitario",
+        "data_validade",
+        "total",
+    ]
+    readonly_fields = ["quantidade_estoque", "total"]
+
+    @admin.display(description="Total")
+    def total(self, obj):
+        return dinheiro_html(obj.total)
+
+    @admin.display(description="Entrada no estoque")
+    def quantidade_estoque(self, obj):
+        if not obj or not obj.item:
+            return "-"
+        return quantidade_html(obj.quantidade_estoque, obj.item.unidade)
+
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return numero_html(obj.quantidade)
+
+    @admin.display(description="Lote", ordering="identificador_lote")
+    def identificador_lote_formatado(self, obj):
+        lote = getattr(obj, "lote_ingrediente", None) or getattr(obj, "lote_consumivel", None)
+        if lote:
+            return formatar_lote(lote)
+        return formatar_codigo_lote(obj.identificador_lote, obj.pk)
+
+    @admin.display(description="Preço unitário", ordering="preco_unitario")
+    def preco_unitario_formatado(self, obj):
+        return dinheiro_html(obj.preco_unitario)
+
+
+@admin.register(Fornecedor)
+class FornecedorAdmin(ModelAdmin):
+    form = FornecedorAdminForm
+    list_display = ["identificador", "nome", "telefone_formatado", "pessoa_contato"]
+    search_fields = ["nome", "identificador", "telefone", "pessoa_contato"]
+
+    @admin.display(description="Telefone", ordering="telefone")
+    def telefone_formatado(self, obj):
+        return formatar_telefone(obj.telefone)
+
+
+@admin.register(CategoriaIngrediente)
+class CategoriaIngredienteAdmin(ModelAdmin):
+    search_fields = ["nome"]
+
+
+@admin.register(CategoriaConsumivel)
+class CategoriaConsumivelAdmin(ModelAdmin):
+    search_fields = ["nome"]
+
+
+class ApresentacaoIngredienteInline(TabularInline):
+    model = ApresentacaoIngrediente
+    extra = 1
+    fields = ["nome", "quantidade", "unidade", "ativo"]
+
+
+class ApresentacaoAdmin(ModelAdmin):
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, obj.unidade, converter_unidade=False)
+
+
+@admin.register(ApresentacaoIngrediente)
+class ApresentacaoIngredienteAdmin(ApresentacaoAdmin):
+    list_display = ["ingrediente", "nome", "quantidade_formatada", "ativo"]
+    list_filter = [
+        ("ativo", BooleanRadioFilter),
+        ("unidade", ChoicesDropdownFilter),
+        ("ingrediente", AutocompleteSelectFilter),
+    ]
+    search_fields = ["nome", "ingrediente__nome"]
+    autocomplete_fields = ["ingrediente"]
+
+
+class ItemPrecificavelAdmin(ModelAdmin):
+    exclude = ["unidade", "quantidade_por_item", "unidade_por_item", "preco_unitario_atual"]
+    list_display = ["nome", "categoria", "apresentacoes_formatadas", "preco_atual_formatado", "ultima_compra_em"]
+    list_filter = [("categoria", RelatedDropdownFilter)]
+    search_fields = ["nome", "categoria__nome"]
+    readonly_fields = ["preco_atual_formatado", "ultima_compra_em"]
+    autocomplete_fields = ["categoria"]
+    inlines = [ApresentacaoIngredienteInline]
+
+    @admin.display(description="Apresentações")
+    def apresentacoes_formatadas(self, obj):
+        apresentacoes = obj.apresentacoes.filter(ativo=True).order_by("nome")
+        return ", ".join(apresentacao.nome for apresentacao in apresentacoes) or "-"
+
+    @admin.display(description="Preço unitário atual")
+    def preco_atual_formatado(self, obj):
+        return dinheiro_html(obj.preco_unitario_atual)
+
+
+@admin.register(Ingrediente)
+class IngredienteAdmin(ItemPrecificavelAdmin):
+    autocomplete_fields = ["categoria"]
+    inlines = [ApresentacaoIngredienteInline]
+
+
+class ApresentacaoConsumivelInline(TabularInline):
+    model = ApresentacaoConsumivel
+    extra = 1
+    fields = ["nome", "quantidade", "unidade", "ativo"]
+
+
+@admin.register(ApresentacaoConsumivel)
+class ApresentacaoConsumivelAdmin(ApresentacaoAdmin):
+    list_display = ["consumivel", "nome", "quantidade_formatada", "ativo"]
+    list_filter = [
+        ("ativo", BooleanRadioFilter),
+        ("unidade", ChoicesDropdownFilter),
+        ("consumivel", AutocompleteSelectFilter),
+    ]
+    search_fields = ["nome", "consumivel__nome"]
+    autocomplete_fields = ["consumivel"]
+
+
+@admin.register(Consumivel)
+class ConsumivelAdmin(ItemPrecificavelAdmin):
+    autocomplete_fields = ["categoria"]
+    inlines = [ApresentacaoConsumivelInline]
+
+
+class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
+    model = ReceitaIngrediente
+    empty_message = "Esta receita não possui ingredientes."
+    extra = 1
+    autocomplete_fields = ["ingrediente"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        if obj and obj.ingrediente_id:
+            return sigla_unidade(obj.ingrediente.unidade)
+        return "-"
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+
+
+class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
+    model = ReceitaReceita
+    empty_message = "Esta receita não possui receitas componentes."
+    fk_name = "receita"
+    extra = 1
+    autocomplete_fields = ["receita_base"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["receita_base", "quantidade", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        if obj and obj.receita_base_id:
+            return sigla_unidade(obj.receita_base.rendimento_unidade)
+        return "-"
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+
+
+class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
+    model = ReceitaTrabalho
+    empty_message = "Esta receita não possui trabalho."
+    extra = 1
+    autocomplete_fields = ["profissional"]
+    readonly_fields = ["custo_formatado"]
+    fields = ["profissional", "horas", "custo_formatado"]
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+
+
+@admin.register(Receita)
+class ReceitaAdmin(ModelAdmin):
+    class Media:
+        css = {"all": ("gestao/css/receita-admin-live.css",)}
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/receita-admin-live.js")
+
+    list_display = [
+        "nome",
+        "rendimento_formatado",
+        "custo_ingredientes_formatado",
+        "custo_receitas_formatado",
+        "custo_trabalho_formatado",
+        "custo_total_formatado",
+    ]
+    search_fields = ["nome"]
+    fields = [
+        "nome",
+        ("rendimento_quantidade", "rendimento_unidade"),
+        "modo_preparo",
+    ]
+    inlines = [ReceitaIngredienteInline, ReceitaReceitaInline, ReceitaTrabalhoInline]
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "<path:object_id>/copiar/",
+                self.admin_site.admin_view(self.copiar_receita_view),
+                name="gestao_receita_copiar",
+            ),
+        ]
+        return custom_urls + urls
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if receita_tem_uso_historico(obj):
+            for field in ["rendimento_quantidade", "rendimento_unidade"]:
+                if field not in readonly_fields:
+                    readonly_fields.append(field)
+        return readonly_fields
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if change and receita_tem_uso_historico(obj):
+            campos_permitidos = {"nome", "modo_preparo"}
+            campos_bloqueados = set(form.changed_data) - campos_permitidos
+            if campos_bloqueados:
+                messages.error(
+                    request,
+                    "Esta receita já possui vínculos históricos. Apenas nome e modo de preparo podem ser alterados; para mudar rendimento ou custos, crie uma nova versão.",
+                )
+                return
+        super().save_model(request, obj, form, change)
+
+    def get_change_form_alert(self, request, obj=None):
+        if not receita_tem_uso_historico(obj):
+            return None
+        url = reverse("admin:gestao_receita_copiar", args=[obj.pk])
+        return aviso_informativo_html(
+            "Esta receita já foi usada e seus componentes estão protegidos.",
+            "Você ainda pode alterar nome e modo de preparo. Para mudar rendimento, ingredientes, receitas, trabalhos ou custos, crie uma nova versão.",
+            "Criar nova receita a partir desta",
+            url,
+        )
+
+    def copiar_receita_view(self, request, object_id):
+        receita = get_object_or_404(Receita, pk=object_id)
+        copia = Receita.objects.create(
+            nome=f"Cópia de {receita.nome}",
+            rendimento_quantidade=receita.rendimento_quantidade,
+            rendimento_unidade=receita.rendimento_unidade,
+            modo_preparo=receita.modo_preparo,
+        )
+        for item in receita.ingredientes.all():
+            ReceitaIngrediente.objects.create(
+                receita=copia,
+                ingrediente=item.ingrediente,
+                quantidade=item.quantidade,
+                unidade=item.unidade,
+            )
+        for item in receita.receitas_base.all():
+            ReceitaReceita.objects.create(
+                receita=copia,
+                receita_base=item.receita_base,
+                quantidade=item.quantidade,
+                unidade=item.unidade,
+            )
+        for item in receita.trabalhos.all():
+            ReceitaTrabalho.objects.create(
+                receita=copia,
+                profissional=item.profissional,
+                horas=item.horas,
+            )
+        messages.success(request, "Uma nova receita foi criada a partir da versão bloqueada.")
+        return HttpResponseRedirect(reverse("admin:gestao_receita_change", args=[copia.pk]))
+
+    @admin.display(description="Custo ingredientes")
+    def custo_ingredientes_formatado(self, obj):
+        return dinheiro_html(obj.custo_ingredientes)
+
+    @admin.display(description="Custo receitas")
+    def custo_receitas_formatado(self, obj):
+        return dinheiro_html(obj.custo_receitas)
+
+    @admin.display(description="Custo trabalho")
+    def custo_trabalho_formatado(self, obj):
+        return dinheiro_html(obj.custo_trabalho)
+
+    @admin.display(description="Custo total")
+    def custo_total_formatado(self, obj):
+        return dinheiro_html(obj.custo_total)
+
+    @admin.display(description="Rendimento", ordering="rendimento_quantidade")
+    def rendimento_formatado(self, obj):
+        return quantidade_html(obj.rendimento_quantidade, obj.rendimento_unidade)
+
+    @admin.display(description="Custo por unidade de rendimento")
+    def custo_unitario_formatado(self, obj):
+        return dinheiro_html(obj.custo_por_unidade_rendimento)
+
+
+@admin.register(LoteIngrediente)
+class LoteIngredienteAdmin(ModelAdmin):
+    list_display = [
+        "ingrediente",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "esta_vencido",
+    ]
+    list_filter = [("data_validade", RangeDateFilter), ("ingrediente", AutocompleteSelectFilter)]
+    search_fields = ["ingrediente__nome"]
+    autocomplete_fields = ["ingrediente", "compra_item"]
+    readonly_fields = ["compra_item"]
+
+    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, obj.ingrediente.unidade)
+
+    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, obj.ingrediente.unidade)
+
+    @admin.display(description="Lote", ordering="identificador_lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(obj)
+
+
+@admin.register(LoteConsumivel)
+class LoteConsumivelAdmin(ModelAdmin):
+    list_display = [
+        "consumivel",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "esta_vencido",
+    ]
+    list_filter = [("data_validade", RangeDateFilter), ("consumivel", AutocompleteSelectFilter)]
+    search_fields = ["consumivel__nome"]
+    autocomplete_fields = ["consumivel", "compra_item"]
+    readonly_fields = ["compra_item"]
+
+    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, obj.consumivel.unidade)
+
+    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, obj.consumivel.unidade)
+
+    @admin.display(description="Lote", ordering="identificador_lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(obj)
+
+
+@admin.register(LoteReceita)
+class LoteReceitaAdmin(ModelAdmin):
+    list_display = [
+        "receita",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "custo_unitario_formatado",
+        "esta_vencido",
+    ]
+    list_filter = [("data_validade", RangeDateFilter), ("receita", AutocompleteSelectFilter)]
+    search_fields = ["receita__nome"]
+    autocomplete_fields = ["receita", "producao"]
+    readonly_fields = [
+        "receita",
+        "producao",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "custo_unitario_formatado",
+    ]
+    fields = [
+        "receita",
+        "producao",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "custo_unitario_formatado",
+    ]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Custo unitário")
+    def custo_unitario_formatado(self, obj):
+        return dinheiro_html(obj.custo_unitario) if obj and obj.pk else "-"
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(obj)
+
+    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, obj.receita.rendimento_unidade)
+
+    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, obj.receita.rendimento_unidade)
+
+
+@admin.register(Profissional)
+class ProfissionalAdmin(ModelAdmin):
+    list_display = ["nome", "custo_hora_formatado", "ativo"]
+    list_filter = [("ativo", BooleanRadioFilter)]
+    search_fields = ["nome"]
+
+    @admin.display(description="Custo hora", ordering="custo_hora")
+    def custo_hora_formatado(self, obj):
+        return dinheiro_html(obj.custo_hora)
+
+
+@admin.register(TipoAdicionalProduto)
+class TipoAdicionalProdutoAdmin(ModelAdmin):
+    search_fields = ["nome", "descricao"]
+
+
+class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
+    model = ProdutoReceita
+    empty_message = "Este produto não possui receitas."
+    extra = 1
+    autocomplete_fields = ["receita"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["receita", "quantidade", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return sigla_unidade(obj.receita.rendimento_unidade) if obj and obj.receita_id else "-"
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.receita_id and obj.quantidade else "-"
+
+
+class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
+    model = ProdutoIngrediente
+    empty_message = "Este produto não possui ingredientes."
+    extra = 1
+    autocomplete_fields = ["ingrediente"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return sigla_unidade(obj.ingrediente.unidade) if obj and obj.ingrediente_id else "-"
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.ingrediente_id and obj.quantidade else "-"
+
+
+class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
+    model = ProdutoConsumivel
+    empty_message = "Este produto não possui consumíveis."
+    extra = 1
+    autocomplete_fields = ["consumivel"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["consumivel", "quantidade", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return sigla_unidade(obj.consumivel.unidade) if obj and obj.consumivel_id else "-"
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.consumivel_id and obj.quantidade else "-"
+
+
+class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
+    model = ProdutoTrabalho
+    empty_message = "Este produto não possui trabalho."
+    extra = 1
+    autocomplete_fields = ["profissional"]
+    readonly_fields = ["custo_formatado"]
+    fields = ["profissional", "horas", "custo_formatado"]
+
+    @admin.display(description="Custo")
+    def custo_formatado(self, obj):
+        return dinheiro_html(obj.custo) if obj and obj.profissional_id and obj.horas else "-"
+
+
+class ProdutoAdicionalPercentualInline(ProdutoInlineBloqueada, TabularInline):
+    model = ProdutoAdicionalPercentual
+    empty_message = "Este produto não possui adicionais."
+    extra = 1
+    autocomplete_fields = ["tipo"]
+    readonly_fields = ["valor_formatado"]
+    fields = ["tipo", "percentual", "valor_formatado"]
+
+    @admin.display(description="Valor")
+    def valor_formatado(self, obj):
+        return dinheiro_html(obj.valor) if obj and obj.tipo_id else "-"
+
+
+class LoteProdutoInline(TabularInline):
+    model = LoteProduto
+    extra = 0
+    can_delete = False
+    readonly_fields = [
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "custo_unitario_formatado",
+    ]
+    fields = [
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "custo_unitario_formatado",
+    ]
+
+    @admin.display(description="Quantidade inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, "un") if obj and obj.pk else "-"
+
+    @admin.display(description="Quantidade disponível")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, "un") if obj and obj.pk else "-"
+
+    @admin.display(description="Custo unitário")
+    def custo_unitario_formatado(self, obj):
+        return dinheiro_html(obj.custo_unitario) if obj and obj.pk else "-"
+
+
+@admin.register(Produto)
+class ProdutoAdmin(ModelAdmin):
+    list_display = [
+        "nome",
+        "custo_componentes_formatado",
+        "custo_trabalho_formatado",
+        "subtotal_pos_adicionais_formatado",
+        "margem_lucro_formatada",
+        "preco_sugerido_formatado",
+        "preco_venda_formatado",
+        "ativo",
+    ]
+    list_filter = [("ativo", BooleanRadioFilter)]
+    search_fields = ["nome", "descricao"]
+    readonly_fields = [
+        "custo_componentes_formatado",
+        "custo_trabalho_formatado",
+        "subtotal_pre_adicionais_formatado",
+        "total_adicionais_formatado",
+        "subtotal_pos_adicionais_formatado",
+        "preco_sugerido_formatado",
+        "preco_venda_formatado",
+    ]
+    fieldsets = (
+        (None, {"fields": ("nome", "descricao", "modo_preparo", "ativo")}),
+        (
+            "Resumo de custos",
+            {
+                "classes": ("produto-resumo-custos",),
+                "fields": (
+                    "custo_componentes_formatado",
+                    "custo_trabalho_formatado",
+                    "subtotal_pre_adicionais_formatado",
+                    "total_adicionais_formatado",
+                    "subtotal_pos_adicionais_formatado",
+                    "margem_lucro_percentual",
+                    "preco_sugerido_formatado",
+                    "preco_venda_manual",
+                    "preco_venda_formatado",
+                )
+            },
+        ),
+    )
+    inlines = [
+        ProdutoReceitaInline,
+        ProdutoIngredienteInline,
+        ProdutoConsumivelInline,
+        ProdutoTrabalhoInline,
+        ProdutoAdicionalPercentualInline,
+    ]
+
+    class Media:
+        css = {"all": ("gestao/css/produto-admin.css",)}
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/produto-admin.js")
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "<path:object_id>/copiar/",
+                self.admin_site.admin_view(self.copiar_produto_view),
+                name="gestao_produto_copiar",
+            ),
+        ]
+        return custom_urls + urls
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if produto_tem_uso_historico(obj):
+            for field in ["ativo", "margem_lucro_percentual", "preco_venda_manual"]:
+                if field not in readonly_fields:
+                    readonly_fields.append(field)
+        return readonly_fields
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if change and produto_tem_uso_historico(obj):
+            campos_permitidos = {"nome", "descricao", "modo_preparo"}
+            campos_bloqueados = set(form.changed_data) - campos_permitidos
+            if campos_bloqueados:
+                messages.error(
+                    request,
+                    "Este produto já possui vínculos históricos. Apenas nome, descrição e modo de preparo podem ser alterados; para mudar custos ou preços, crie uma nova versão.",
+                )
+                return
+        super().save_model(request, obj, form, change)
+
+    def get_change_form_alert(self, request, obj=None):
+        if not produto_tem_uso_historico(obj):
+            return None
+        url = reverse("admin:gestao_produto_copiar", args=[obj.pk])
+        return aviso_informativo_html(
+            "Este produto já foi usado e seus custos estão protegidos.",
+            "Você ainda pode alterar nome, descrição e modo de preparo. Para mudar composição, margem ou preço, crie uma nova versão.",
+            "Criar novo produto a partir deste",
+            url,
+        )
+
+    def copiar_produto_view(self, request, object_id):
+        produto = get_object_or_404(Produto, pk=object_id)
+        copia = Produto.objects.create(
+            nome=f"Cópia de {produto.nome}",
+            descricao=produto.descricao,
+            modo_preparo=produto.modo_preparo,
+            margem_lucro_percentual=produto.margem_lucro_percentual,
+            preco_venda_manual=produto.preco_venda_manual,
+            ativo=produto.ativo,
+        )
+        for item in produto.receitas.all():
+            ProdutoReceita.objects.create(produto=copia, receita=item.receita, quantidade=item.quantidade, unidade=item.unidade)
+        for item in produto.ingredientes.all():
+            ProdutoIngrediente.objects.create(produto=copia, ingrediente=item.ingrediente, quantidade=item.quantidade, unidade=item.unidade)
+        for item in produto.consumiveis.all():
+            ProdutoConsumivel.objects.create(produto=copia, consumivel=item.consumivel, quantidade=item.quantidade, unidade=item.unidade)
+        for item in produto.trabalhos.all():
+            ProdutoTrabalho.objects.create(produto=copia, profissional=item.profissional, horas=item.horas)
+        for item in produto.adicionais.all():
+            ProdutoAdicionalPercentual.objects.create(produto=copia, tipo=item.tipo, percentual=item.percentual)
+        messages.success(request, "Um novo produto foi criado a partir da versão bloqueada.")
+        return HttpResponseRedirect(reverse("admin:gestao_produto_change", args=[copia.pk]))
+
+    @admin.display(description="Custo componentes")
+    def custo_componentes_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="custo_componentes">{}</span>',
+            dinheiro_html(obj.custo_componentes) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Custo trabalho")
+    def custo_trabalho_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="custo_trabalho">{}</span>',
+            dinheiro_html(obj.custo_trabalho) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Custo de produção do produto")
+    def subtotal_pre_adicionais_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="subtotal_pre_adicionais">{}</span>',
+            dinheiro_html(obj.subtotal_pre_adicionais) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Total adicionais")
+    def total_adicionais_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="total_adicionais">{}</span>',
+            dinheiro_html(obj.total_adicionais) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Total após adicionais")
+    def subtotal_pos_adicionais_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="subtotal_pos_adicionais">{}</span>',
+            dinheiro_html(obj.subtotal_pos_adicionais) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Preço sugerido")
+    def preco_sugerido_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="preco_sugerido">{}</span>',
+            dinheiro_html(obj.preco_sugerido) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Preço de venda")
+    def preco_venda_formatado(self, obj):
+        return format_html(
+            '<span data-produto-summary="preco_venda">{}</span>',
+            dinheiro_html(obj.preco_venda) if obj else dinheiro_html(Decimal("0")),
+        )
+
+    @admin.display(description="Margem de lucro", ordering="margem_lucro_percentual")
+    def margem_lucro_formatada(self, obj):
+        return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.margem_lucro_percentual))
+
+
+class ConsumoEstoqueReadonlyInline(TabularInline):
+    extra = 0
+    can_delete = False
+    readonly_fields = ["lote", "quantidade_formatada"]
+    fields = ["lote", "quantidade_formatada"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, unidade_lote(obj.lote)) if obj and obj.pk else "-"
+
+
+class ProducaoConsumoIngredienteInline(ConsumoEstoqueReadonlyInline):
+    model = ProducaoConsumoIngrediente
+
+
+class ProducaoReceitaConsumoIngredienteInline(ConsumoEstoqueReadonlyInline):
+    model = ProducaoReceitaConsumoIngrediente
+
+
+class ProducaoReceitaConsumoReceitaInline(ConsumoEstoqueReadonlyInline):
+    model = ProducaoReceitaConsumoReceita
+
+
+@admin.register(ProducaoReceita)
+class ProducaoReceitaAdmin(ModelAdmin):
+    list_display = [
+        "data_producao",
+        "lote_formatado",
+        "receita",
+        "quantidade_formatada",
+        "quantidade_estoque",
+        "data_validade",
+        "estoque_processado",
+    ]
+    list_filter = [
+        ("data_producao", RangeDateFilter),
+        ("data_validade", RangeDateFilter),
+        ("estoque_processado", BooleanRadioFilter),
+        ("receita", AutocompleteSelectFilter),
+    ]
+    search_fields = ["receita__nome", "observacoes"]
+    autocomplete_fields = ["receita"]
+    readonly_fields = ["quantidade_estoque", "estoque_processado"]
+    fields = ["receita", "quantidade", "quantidade_estoque", "data_producao", "data_validade", "observacoes", "estoque_processado"]
+    inlines = [ProducaoReceitaConsumoReceitaInline, ProducaoReceitaConsumoIngredienteInline]
+
+    @admin.display(description="Entrada no estoque")
+    def quantidade_estoque(self, obj):
+        if not obj or not obj.receita_id:
+            return "-"
+        return quantidade_html(obj.quantidade_estoque, obj.receita.rendimento_unidade)
+
+    @admin.display(description="Quantidade de receitas", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return numero_html(obj.quantidade)
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(getattr(obj, "lote_receita", None))
+
+
+class ProducaoConsumoConsumivelInline(ConsumoEstoqueReadonlyInline):
+    model = ProducaoConsumoConsumivel
+
+
+class ProducaoConsumoReceitaInline(ConsumoEstoqueReadonlyInline):
+    model = ProducaoConsumoReceita
+
+
+@admin.register(ProducaoProduto)
+class ProducaoProdutoAdmin(ModelAdmin):
+    list_display = ["data_producao", "lote_formatado", "produto", "quantidade_formatada", "data_validade", "estoque_processado"]
+    list_filter = [
+        ("data_producao", RangeDateFilter),
+        ("data_validade", RangeDateFilter),
+        ("estoque_processado", BooleanRadioFilter),
+        ("produto", AutocompleteSelectFilter),
+    ]
+    search_fields = ["produto__nome", "observacoes"]
+    autocomplete_fields = ["produto"]
+    readonly_fields = ["estoque_processado"]
+    inlines = [ProducaoConsumoReceitaInline, ProducaoConsumoIngredienteInline, ProducaoConsumoConsumivelInline]
+
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, "un")
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(getattr(obj, "lote_produto", None))
+
+
+@admin.register(LoteProduto)
+class LoteProdutoAdmin(ModelAdmin):
+    list_display = [
+        "produto",
+        "lote_formatado",
+        "quantidade_inicial_formatada",
+        "quantidade_disponivel_formatada",
+        "data_validade",
+        "esta_vencido",
+    ]
+    list_filter = [("data_validade", RangeDateFilter), ("produto", AutocompleteSelectFilter)]
+    search_fields = ["produto__nome"]
+    autocomplete_fields = ["produto", "producao"]
+    readonly_fields = ["producao", "lote_formatado"]
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(obj)
+
+    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, "un")
+
+    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, "un")
+
+
+@admin.register(PerdaEstoque)
+class PerdaEstoqueAdmin(ModelAdmin):
+    form = PerdaEstoqueAdminForm
+    list_display = [
+        "data",
+        "tipo_item_formatado",
+        "lote_formatado",
+        "data_validade_lote",
+        "quantidade_formatada",
+        "processada",
+    ]
+    list_filter = [("data", RangeDateFilter), ("processada", BooleanRadioFilter)]
+    search_fields = [
+        "motivo",
+        "lote_ingrediente__ingrediente__nome",
+        "lote_consumivel__consumivel__nome",
+        "lote_receita__receita__nome",
+        "lote_produto__produto__nome",
+    ]
+    autocomplete_fields = ["lote_ingrediente", "lote_consumivel", "lote_receita", "lote_produto"]
+    readonly_fields = ["processada"]
+    fields = [
+        "tipo_item",
+        "lote_ingrediente",
+        "lote_consumivel",
+        "lote_receita",
+        "lote_produto",
+        "estoque_atual",
+        "quantidade",
+        "data",
+        "motivo",
+        "processada",
+    ]
+
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, unidade_lote(obj.lote))
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        lote = obj.lote
+        if not lote:
+            return "-"
+        if getattr(lote, "ingrediente_id", None):
+            nome = lote.ingrediente
+        elif getattr(lote, "consumivel_id", None):
+            nome = lote.consumivel
+        elif getattr(lote, "receita_id", None):
+            nome = lote.receita
+        elif getattr(lote, "produto_id", None):
+            nome = lote.produto
+        else:
+            nome = ""
+        return f"{formatar_lote(lote)} - {nome}" if nome else formatar_lote(lote)
+
+    @admin.display(description="Data de validade")
+    def data_validade_lote(self, obj):
+        return formatar_data_br(getattr(obj.lote, "data_validade", None))
+
+    @admin.display(description="Tipo do item")
+    def tipo_item_formatado(self, obj):
+        return {
+            "ingrediente": "Ingrediente",
+            "consumivel": "Consumível",
+            "receita": "Receita",
+            "produto": "Produto",
+        }.get(tipo_lote(obj.lote), "-")
+
+
+@admin.register(Cliente)
+class ClienteAdmin(ModelAdmin):
+    form = ClienteAdminForm
+    list_display = ["nome", "email", "telefone_formatado", "cpf_formatado"]
+    search_fields = ["nome", "email", "telefone", "cpf"]
+
+    @admin.display(description="Telefone", ordering="telefone")
+    def telefone_formatado(self, obj):
+        return formatar_telefone(obj.telefone)
+
+    @admin.display(description="CPF", ordering="cpf")
+    def cpf_formatado(self, obj):
+        return formatar_cpf(obj.cpf)
+
+
+class VendaItemInline(VendaInlineBloqueada, TabularInline):
+    model = VendaItem
+    extra = 1
+    autocomplete_fields = ["produto"]
+    readonly_fields = ["preco_unitario_formatado", "total"]
+    fields = ["produto", "quantidade", "preco_unitario_formatado", "total"]
+
+    class Media:
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/venda-admin.js")
+
+    @admin.display(description="Preço unitário")
+    def preco_unitario_formatado(self, obj):
+        valor = obj.preco_unitario if obj and obj.pk else Decimal("0")
+        return format_html(
+            '<span data-venda-item-preco-display data-venda-item-preco="{}">{}</span>',
+            valor,
+            dinheiro_html(valor) if obj and obj.pk else "-",
+        )
+
+    @admin.display(description="Total")
+    def total(self, obj):
+        return format_html(
+            '<span data-venda-item-total-display>{}</span>',
+            dinheiro_html(obj.total) if obj and obj.pk else "-",
+        )
+
+
+@admin.register(VendaItem)
+class VendaItemAdmin(ModelAdmin):
+    list_display = ["venda", "produto", "quantidade_formatada", "preco_unitario_formatado", "total_formatado"]
+    search_fields = ["venda__cliente__nome", "produto__nome"]
+    autocomplete_fields = ["venda", "produto"]
+    readonly_fields = ["preco_unitario_formatado", "total_formatado"]
+    fields = ["venda", "produto", "quantidade", "preco_unitario_formatado", "total_formatado"]
+
+    class Media:
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/venda-admin.js")
+
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, "un")
+
+    @admin.display(description="Preço unitário", ordering="preco_unitario")
+    def preco_unitario_formatado(self, obj):
+        valor = obj.preco_unitario if obj and obj.pk else Decimal("0")
+        return format_html(
+            '<span data-venda-item-preco-display data-venda-item-preco="{}">{}</span>',
+            valor,
+            dinheiro_html(valor) if obj and obj.pk else "-",
+        )
+
+    @admin.display(description="Total")
+    def total_formatado(self, obj):
+        return format_html(
+            '<span data-venda-item-total-display>{}</span>',
+            dinheiro_html(obj.total) if obj and obj.pk else "-",
+        )
+
+
+@admin.register(Venda)
+class VendaAdmin(ModelAdmin):
+    list_display = [
+        "data",
+        "cliente",
+        "data_entrega",
+        "status",
+        "forma_pagamento",
+        "subtotal_formatado",
+        "desconto_percentual_formatado",
+        "total_formatado",
+        "estoque_reservado",
+    ]
+    list_filter = [
+        ("status", ChoicesDropdownFilter),
+        ("data", RangeDateFilter),
+        ("data_entrega", RangeDateFilter),
+        ("forma_pagamento", ChoicesDropdownFilter),
+        ("estoque_reservado", BooleanRadioFilter),
+    ]
+    search_fields = ["cliente__nome", "cliente__email", "cliente__cpf"]
+    autocomplete_fields = ["cliente"]
+    readonly_fields = ["estoque_reservado"]
+    inlines = [VendaItemInline]
+    actions = ["marcar_pronta_para_entrega", "marcar_entregue", "cancelar_vendas"]
+    actions_submit_line = ["cancelar_venda_submit"]
+
+    class Media:
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/venda-admin.js")
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "<path:object_id>/cancelar/",
+                self.admin_site.admin_view(self.cancelar_venda_view),
+                name="gestao_venda_cancelar",
+            ),
+            path(
+                "produto/<int:produto_id>/preco/",
+                self.admin_site.admin_view(self.produto_preco_view),
+                name="gestao_venda_produto_preco",
+            ),
+        ]
+        return custom_urls + urls
+
+    def produto_preco_view(self, request, produto_id):
+        produto = get_object_or_404(Produto, pk=produto_id)
+        return JsonResponse(
+            {
+                "preco": format(produto.preco_venda, "f"),
+                "preco_formatado": dinheiro_html(produto.preco_venda),
+            }
+        )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if venda_tem_uso_historico(obj):
+            for field in ["cliente", "data", "data_entrega", "status", "desconto_percentual", "forma_pagamento", "observacoes"]:
+                if field not in readonly_fields:
+                    readonly_fields.append(field)
+        return readonly_fields
+
+    def get_actions_submit_line(self, request, object_id):
+        venda = get_object_or_404(Venda, pk=object_id)
+        if venda.status == StatusVenda.CANCELADA:
+            return []
+        return super().get_actions_submit_line(request, object_id)
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        cancelamento_solicitado = "gestao_venda_cancelar_venda_submit" in request.POST
+        if change and venda_tem_uso_historico(obj) and form.changed_data and not cancelamento_solicitado:
+            messages.error(request, "Esta venda já movimentou estoque e não pode ser alterada.")
+            return
+        super().save_model(request, obj, form, change)
+
+    def get_change_form_alert(self, request, obj=None):
+        if not venda_tem_uso_historico(obj):
+            return None
+        titulo = "Esta venda foi cancelada." if obj.status == StatusVenda.CANCELADA else "Esta venda já reservou ou movimentou estoque."
+        texto = (
+            "O estoque foi estornado e a venda permanece no histórico comercial."
+            if obj.status == StatusVenda.CANCELADA
+            else "Por consistência do estoque e do histórico comercial, ela não pode ser alterada nem removida. Use a ação de cancelamento para devolver os produtos ao estoque."
+        )
+        return aviso_informativo_html(titulo, texto)
+
+    @action(description="Cancelar venda e devolver estoque", icon="undo", variant=ActionVariant.DANGER)
+    def cancelar_venda_submit(self, request, obj):
+        try:
+            obj.cancelar()
+        except ValidationError as exc:
+            mensagens = exc.messages if hasattr(exc, "messages") else [str(exc)]
+            for mensagem in mensagens:
+                messages.error(request, mensagem)
+        else:
+            messages.success(request, "Venda cancelada e estoque devolvido com sucesso.")
+
+    def cancelar_venda_view(self, request, object_id):
+        venda = get_object_or_404(Venda, pk=object_id)
+        try:
+            venda.cancelar()
+        except ValidationError as exc:
+            mensagens = exc.messages if hasattr(exc, "messages") else [str(exc)]
+            for mensagem in mensagens:
+                messages.error(request, mensagem)
+        else:
+            messages.success(request, "Venda cancelada e estoque devolvido com sucesso.")
+        return HttpResponseRedirect(reverse("admin:gestao_venda_change", args=[venda.pk]))
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        venda = form.instance
+        if venda.status in [StatusVenda.PRONTA_ENTREGA, StatusVenda.ENTREGUE]:
+            venda.reservar_estoque_produtos()
+
+    @admin.action(description="Marcar como pronta para entrega")
+    def marcar_pronta_para_entrega(self, request, queryset):
+        for venda in queryset:
+            venda.status = StatusVenda.PRONTA_ENTREGA
+            venda.save()
+
+    @admin.action(description="Marcar como entregue")
+    def marcar_entregue(self, request, queryset):
+        for venda in queryset:
+            venda.status = StatusVenda.ENTREGUE
+            venda.save()
+
+    @admin.action(description="Cancelar venda e devolver estoque")
+    def cancelar_vendas(self, request, queryset):
+        canceladas = 0
+        for venda in queryset:
+            try:
+                venda.cancelar()
+            except ValidationError as exc:
+                messages.error(request, f"{venda}: {'; '.join(exc.messages)}")
+            else:
+                canceladas += 1
+        if canceladas:
+            messages.success(request, f"{canceladas} venda(s) cancelada(s) e estoque devolvido.")
+
+    @admin.display(description="Subtotal")
+    def subtotal_formatado(self, obj):
+        return dinheiro_html(obj.subtotal)
+
+    @admin.display(description="Total")
+    def total_formatado(self, obj):
+        return dinheiro_html(obj.total)
+
+    @admin.display(description="Desconto", ordering="desconto_percentual")
+    def desconto_percentual_formatado(self, obj):
+        return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.desconto_percentual))
+
+
+@admin.register(ReservaVendaProduto)
+class ReservaVendaProdutoAdmin(ModelAdmin):
+    list_display = ["venda_item", "lote", "quantidade_formatada"]
+    list_filter = [("lote__data_validade", RangeDateFilter), ("lote__produto", AutocompleteSelectFilter)]
+    search_fields = ["venda_item__venda__cliente__nome", "lote__produto__nome"]
+    autocomplete_fields = ["venda_item", "lote"]
+
+    @admin.display(description="Quantidade", ordering="quantidade")
+    def quantidade_formatada(self, obj):
+        return quantidade_html(obj.quantidade, "un")
+
+
+def painel_estoque_view(request):
+    context = {
+        **admin.site.each_context(request),
+        "title": "Painel de estoque",
+        "grupos": grupos_estoque(),
+    }
+    return TemplateResponse(request, "admin/gestao/estoque_painel.html", context)
+
+
+def unidade_automatica_view(request, tipo, pk):
+    quantidade = decimal_parametro(request.GET.get("quantidade"))
+    custo = Decimal("0")
+
+    if tipo == "ingrediente":
+        item = get_object_or_404(Ingrediente, pk=pk)
+        unidade = sigla_unidade(item.unidade)
+        custo = item.custo_para_quantidade(quantidade)
+    elif tipo == "consumivel":
+        item = get_object_or_404(Consumivel, pk=pk)
+        unidade = sigla_unidade(item.unidade)
+        custo = item.custo_para_quantidade(quantidade)
+    elif tipo == "receita":
+        item = get_object_or_404(Receita, pk=pk)
+        unidade = sigla_unidade(item.rendimento_unidade)
+        custo = item.custo_para_quantidade(quantidade)
+    elif tipo == "profissional":
+        item = get_object_or_404(Profissional, pk=pk)
+        unidade = ""
+        custo = item.custo_hora * quantidade
+    else:
+        raise Http404("Tipo de unidade inexistente.")
+    return JsonResponse({"unidade": unidade or "-", "custo": dinheiro(custo)})
+
+
+def perda_lote_info_view(request, tipo, pk):
+    modelos = {
+        "ingrediente": LoteIngrediente,
+        "consumivel": LoteConsumivel,
+        "receita": LoteReceita,
+        "produto": LoteProduto,
+    }
+    modelo = modelos.get(tipo)
+    if not modelo:
+        raise Http404("Tipo de lote inexistente.")
+
+    lote = get_object_or_404(modelo, pk=pk)
+    return JsonResponse(
+        {
+            "estoque": estoque_lote_formatado(lote),
+            "lote": formatar_lote(lote),
+        }
+    )
+
+
+def detalhe_estoque_view(request, tipo, pk):
+    context = {
+        **admin.site.each_context(request),
+        "title": "Detalhe do estoque",
+        "detalhe": detalhe_estoque(tipo, pk),
+    }
+    return TemplateResponse(request, "admin/gestao/estoque_detalhe.html", context)

@@ -1,0 +1,161 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'gestao/css/estoque-admin.css' %}?v=3">
+{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<script src="{% static 'gestao/js/estoque-admin.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="estoque-painel">
+    <section class="estoque-card" id="estoque-extrato">
+        <div class="mb-4">
+            <div class="flex items-center justify-between gap-4">
+                <div>
+                    <h2 class="font-semibold text-font-important-light dark:text-font-important-dark">
+                        {{ detalhe.tipo_label }}: {{ detalhe.item }}
+                    </h2>
+                    <p class="mt-2 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+                        Total em estoque
+                        <span class="font-semibold text-font-important-light dark:text-font-important-dark tabular-nums">{{ detalhe.total_html }}</span>
+                    </p>
+                </div>
+                <a class="estoque-link inline-flex items-center gap-2" href="{{ detalhe.cadastro_url }}">
+                    <span class="material-symbols-outlined">open_in_new</span>
+                    Cadastro
+                </a>
+            </div>
+        </div>
+        <div class="flex flex-col gap-4 mb-4 sm:flex-row empty:hidden lg:border lg:border-base-200 lg:dark:border-base-800 lg:-mb-8 lg:p-3 lg:pb-11 lg:rounded-t-default">
+            <div class="bg-white border border-base-200 flex flex-row items-center px-3 rounded-default relative shadow-xs w-full focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-primary-600 lg:w-96 dark:bg-base-900 dark:border-base-700">
+                <button class="flex items-center focus:outline-hidden" type="button" tabindex="-1">
+                    <span class="material-symbols-outlined md-18 text-base-400 dark:text-base-500">search</span>
+                </button>
+                <input
+                    class="grow font-medium min-w-0 overflow-hidden p-2 placeholder-font-subtle-light truncate focus:outline-hidden dark:bg-base-900 dark:placeholder-font-subtle-dark dark:text-font-default-dark"
+                    data-estoque-search="#estoque-extrato"
+                    placeholder="Buscar no extrato"
+                    type="search"
+                >
+            </div>
+        </div>
+
+        <div class="mb-6 lg:rounded-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900">
+            <table class="result-list block border-base-200 border-spacing-none border-separate w-full lg:table estoque-table">
+                <thead>
+                    <tr>
+                        <th scope="col" class="align-middle font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell">Lote</th>
+                        <th scope="col" class="align-middle font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell estoque-number">Saldo</th>
+                        <th scope="col" class="align-middle font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell">Validade</th>
+                    </tr>
+                </thead>
+                {% for lote in detalhe.lotes %}
+                    <tbody class="block relative lg:table-row-group {% cycle '' 'bg-base-50 dark:bg-white/[.02]' %}">
+                        <tr class="data-row block border border-base-200 mb-3 relative rounded-default lg:table-row lg:border-none lg:mb-0 lg:rounded-none dark:border-base-800">
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto first:border-t-0 lg:first:border-t lg:before:hidden dark:before:text-font-important-dark" data-label="Lote">{{ lote.identificador }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-number" data-label="Saldo">{{ lote.quantidade_html }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Validade">
+                                {{ lote.data_validade|date:"SHORT_DATE_FORMAT" }}
+                            </td>
+                        </tr>
+                    </tbody>
+                {% empty %}
+                    <tbody class="block relative lg:table-row-group">
+                        <tr class="estoque-table__row">
+                            <td class="px-3 py-3 text-font-subtle-light dark:text-font-subtle-dark" colspan="3">
+                                Nenhum lote com saldo disponível.
+                            </td>
+                        </tr>
+                    </tbody>
+                {% endfor %}
+            </table>
+        </div>
+
+        <div class="lg:rounded-b-default -mx-1 px-1 overflow-x-auto lg:border lg:border-base-200 lg:mx-0 lg:px-0 lg:shadow-xs lg:dark:border-base-800 lg:bg-white lg:dark:bg-base-900" data-simplebar data-simplebar-auto-hide="false">
+            <table class="result-list block border-base-200 border-spacing-none border-separate w-full lg:table estoque-table estoque-table--extrato">
+                <colgroup>
+                    <col class="estoque-table__date">
+                    <col class="estoque-table__lot">
+                    <col class="estoque-table__date">
+                    <col class="estoque-table__movement">
+                    <col class="estoque-table__source">
+                    <col class="estoque-table__entry">
+                    <col class="estoque-table__exit">
+                    <col class="estoque-table__balance">
+                </colgroup>
+                    <thead>
+                        <tr class="bg-base-50 dark:bg-base-900">
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="0" data-estoque-sort-type="date" type="button">Data <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="1" type="button">Lote <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="2" data-estoque-sort-type="date" type="button">Validade <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="3" type="button">Movimento <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-left text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02]">
+                                <button class="estoque-sort" data-estoque-sort="4" type="button">Origem <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02] estoque-number">
+                                <button class="estoque-sort" data-estoque-sort="5" data-estoque-sort-type="number" type="button">Entrada <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02] estoque-number">
+                                <button class="estoque-sort" data-estoque-sort="6" data-estoque-sort-type="number" type="button">Saída <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                            <th scope="col" class="align-middle border-b border-base-200 font-semibold py-2 text-font-important-light dark:text-font-important-dark whitespace-nowrap hidden px-3 lg:table-cell dark:border-base-800 dark:bg-white/[.02] estoque-number">
+                                <button class="estoque-sort" data-estoque-sort="7" data-estoque-sort-type="number" type="button">Saldo <span class="material-symbols-outlined md-18">unfold_more</span></button>
+                            </th>
+                    </tr>
+                </thead>
+                {% for movimento in detalhe.movimentos %}
+                    <tbody class="block relative lg:table-row-group {% cycle '' 'bg-base-50 dark:bg-white/[.02]' %}">
+                        <tr class="data-row block border border-base-200 mb-3 relative rounded-default lg:table-row lg:border-none lg:mb-0 lg:rounded-none dark:border-base-800" data-estoque-row data-estoque-text="{{ movimento.data|date:'SHORT_DATE_FORMAT' }} {{ movimento.lote|lower }} {{ movimento.data_validade|date:'SHORT_DATE_FORMAT' }} {{ movimento.descricao|lower }} {{ movimento.origem|lower }} {{ movimento.entrada_formatada }} {{ movimento.saida_formatada }} {{ movimento.saldo_formatado }}">
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto first:border-t-0 lg:first:border-t lg:before:hidden dark:before:text-font-important-dark" data-label="Data" data-sort="{{ movimento.data|date:'SHORT_DATE_FORMAT' }}">
+                                {{ movimento.data|date:"SHORT_DATE_FORMAT" }}
+                            </td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Lote">{{ movimento.lote }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Validade" data-sort="{{ movimento.data_validade|date:'SHORT_DATE_FORMAT' }}">
+                                {{ movimento.data_validade|date:"SHORT_DATE_FORMAT" }}
+                            </td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Movimento">
+                                {% if movimento.entrada %}
+                                    <span class="inline-flex items-center gap-1 text-primary-600 dark:text-primary-500">
+                                        <span class="material-symbols-outlined md-18">add_circle</span>
+                                        {{ movimento.descricao }}
+                                    </span>
+                                {% else %}
+                                    <span class="inline-flex items-center gap-1 text-red-600">
+                                        <span class="material-symbols-outlined md-18">remove_circle</span>
+                                        {{ movimento.descricao }}
+                                    </span>
+                                {% endif %}
+                            </td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Origem">{{ movimento.origem }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-number" data-label="Entrada" data-sort="{{ movimento.entrada }}">{{ movimento.entrada_html }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-number" data-label="Saída" data-sort="{{ movimento.saida }}">{{ movimento.saida_html }}</td>
+                            <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark estoque-number" data-label="Saldo" data-sort="{{ movimento.saldo }}">{{ movimento.saldo_html }}</td>
+                        </tr>
+                    </tbody>
+                {% empty %}
+                    <tbody class="block relative lg:table-row-group">
+                        <tr class="estoque-table__row">
+                            <td class="px-3 py-3 text-font-subtle-light dark:text-font-subtle-dark" colspan="8">
+                                Nenhum movimento de estoque encontrado.
+                            </td>
+                        </tr>
+                    </tbody>
+                {% endfor %}
+            </table>
+        </div>
+    </section>
+</div>
+{% endblock %}

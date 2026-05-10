@@ -1,0 +1,1522 @@
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from importlib import import_module
+import json
+
+from django.contrib import admin as django_admin
+from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db.models.deletion import ProtectedError
+from django.test import RequestFactory, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from .admin import CompraItemAdminForm, DecimalInput, PerdaEstoqueAdminForm, ProdutoAdmin, unidade_automatica_view
+from .services.dashboard import dashboard_context
+from .services.estoque import detalhe_estoque, linhas_estoque, movimentos_estoque
+from .utils.formatacao import formatar_lote, formatar_numero, formatar_quantidade
+from .models import (
+    ApresentacaoConsumivel,
+    ApresentacaoIngrediente,
+    CategoriaConsumivel,
+    CategoriaIngrediente,
+    Cliente,
+    Compra,
+    CompraItem,
+    Consumivel,
+    FormaPagamento,
+    Fornecedor,
+    Ingrediente,
+    LoteIngrediente,
+    LoteProduto,
+    LoteReceita,
+    PerdaEstoque,
+    Produto,
+    ProdutoAdicionalPercentual,
+    ProdutoConsumivel,
+    ProdutoIngrediente,
+    ProdutoReceita,
+    ProdutoTrabalho,
+    ProducaoProduto,
+    ProducaoReceita,
+    ProducaoReceitaConsumoReceita,
+    Profissional,
+    Receita,
+    ReceitaIngrediente,
+    ReceitaReceita,
+    ReceitaTrabalho,
+    ReservaVendaProduto,
+    StatusVenda,
+    TipoAdicionalProduto,
+    UnidadeMedida,
+    Venda,
+    VendaItem,
+)
+
+categorias_migration = import_module("gestao.migrations.0001_initial")
+categorias_consumiveis_migration = categorias_migration
+
+
+def preco_unitario(preco_total, quantidade):
+    return (Decimal(preco_total) / quantidade).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+
+
+def as_date(value):
+    if value is None or isinstance(value, date):
+        return value
+    return date.fromisoformat(value)
+
+
+class GestaoBaseTestCase(TestCase):
+    def setUp(self):
+        self.fornecedor = Fornecedor.objects.create(identificador="FOR-001", nome="Fornecedor teste")
+        self.categoria_ingrediente, _ = CategoriaIngrediente.objects.get_or_create(nome="Farinhas")
+        self.categoria_consumivel, _ = CategoriaConsumivel.objects.get_or_create(nome="Embalagens")
+        self.farinha = Ingrediente.objects.create(
+            nome="Farinha 00",
+            categoria=self.categoria_ingrediente,
+            unidade=UnidadeMedida.GRAMA,
+            quantidade_por_item=Decimal("1"),
+            unidade_por_item=UnidadeMedida.GRAMA,
+        )
+        self.farinha_apresentacao = ApresentacaoIngrediente.objects.create(
+            ingrediente=self.farinha,
+            nome="grama",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.GRAMA,
+        )
+        self.ovo = Ingrediente.objects.create(
+            nome="Ovo",
+            categoria=self.categoria_ingrediente,
+            unidade=UnidadeMedida.UNIDADE,
+            quantidade_por_item=Decimal("1"),
+            unidade_por_item=UnidadeMedida.UNIDADE,
+        )
+        self.ovo_apresentacao = ApresentacaoIngrediente.objects.create(
+            ingrediente=self.ovo,
+            nome="unidade",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.UNIDADE,
+        )
+        self.caixa = Consumivel.objects.create(
+            nome="Caixa pequena",
+            categoria=self.categoria_consumivel,
+            unidade=UnidadeMedida.UNIDADE,
+            quantidade_por_item=Decimal("1"),
+            unidade_por_item=UnidadeMedida.UNIDADE,
+        )
+        self.caixa_apresentacao = ApresentacaoConsumivel.objects.create(
+            consumivel=self.caixa,
+            nome="unidade",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.UNIDADE,
+        )
+        self.cliente = Cliente.objects.create(nome="Cliente teste", email="cliente@example.com")
+
+    def compra(self, data="2026-03-01"):
+        return Compra.objects.create(fornecedor=self.fornecedor, data_aquisicao=as_date(data))
+
+    def comprar_ingrediente(self, ingrediente, quantidade, preco_total, validade, data="2026-03-01", lote=""):
+        quantidade = Decimal(quantidade)
+        apresentacao = ingrediente if isinstance(ingrediente, ApresentacaoIngrediente) else ingrediente.apresentacoes.first()
+        return CompraItem.objects.create(
+            compra=self.compra(data),
+            ingrediente_apresentacao=apresentacao,
+            quantidade=quantidade,
+            preco_unitario=preco_unitario(preco_total, quantidade),
+            identificador_lote=lote,
+            data_validade=as_date(validade),
+        )
+
+    def comprar_consumivel(self, consumivel, quantidade, preco_total, validade=None, data="2026-03-01", lote=""):
+        quantidade = Decimal(quantidade)
+        apresentacao = consumivel if isinstance(consumivel, ApresentacaoConsumivel) else consumivel.apresentacoes.first()
+        return CompraItem.objects.create(
+            compra=self.compra(data),
+            consumivel_apresentacao=apresentacao,
+            quantidade=quantidade,
+            preco_unitario=preco_unitario(preco_total, quantidade),
+            identificador_lote=lote,
+            data_validade=as_date(validade),
+        )
+
+    def criar_produto(self):
+        receita = Receita.objects.create(
+            nome="Massa base",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.farinha, quantidade=Decimal("500"))
+
+        produto = Produto.objects.create(nome="Ravioli", margem_lucro_percentual=Decimal("50"))
+        ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("250"))
+        ProdutoConsumivel.objects.create(produto=produto, consumivel=self.caixa, quantidade=Decimal("1"))
+        return produto
+
+    def produzir_receita_do_produto(self, produto, quantidade="500", data="2026-03-10", validade="2026-03-20"):
+        produto_receita = produto.receitas.select_related("receita").get()
+        execucoes = Decimal(quantidade) / produto_receita.receita.rendimento_quantidade
+        return ProducaoReceita.objects.create(
+            receita=produto_receita.receita,
+            quantidade=execucoes,
+            data_producao=as_date(data),
+            data_validade=as_date(validade),
+        )
+
+
+class DadosIniciaisTests(TestCase):
+    def test_lista_de_categorias_iniciais_de_ingredientes(self):
+        self.assertEqual(categorias_migration.CATEGORIAS_INGREDIENTES, [
+            "Secos e Mercearia",
+            "Ovos e Laticínios",
+            "Óleos e Temperos",
+            "Frios e Embutidos",
+            "Carnes e Charcutaria",
+            "Hortifruti / Frutas",
+            "Hortifruti / Legumes",
+            "Hortifruti / Verduras",
+            "Hortifruti / Temperos Frescos",
+            "Bebidas e Adega",
+        ])
+
+    def test_lista_de_categorias_iniciais_de_consumiveis(self):
+        self.assertEqual(categorias_consumiveis_migration.CATEGORIAS_CONSUMIVEIS, [
+            "Descartáveis",
+            "Embalagens",
+            "Sacos e sacolas",
+            "Panfletos",
+        ])
+
+
+class PrecificacaoTests(GestaoBaseTestCase):
+    def test_preco_atual_usa_compra_mais_recente_e_cria_lotes(self):
+        self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-04-10", data="2026-01-10")
+        self.comprar_ingrediente(self.farinha, "1000", "14.00", "2026-04-20", data="2026-02-10")
+        self.comprar_consumivel(self.caixa, "10", "8.00")
+
+        self.farinha.refresh_from_db()
+        self.caixa.refresh_from_db()
+
+        self.assertEqual(self.farinha.preco_unitario_atual, Decimal("0.0140"))
+        self.assertEqual(str(self.farinha.ultima_compra_em), "2026-02-10")
+        self.assertEqual(self.farinha.lotes.count(), 2)
+        self.assertEqual(self.caixa.preco_unitario_atual, Decimal("0.8000"))
+        self.assertEqual(self.caixa.lotes.get().quantidade_disponivel, Decimal("10.000"))
+
+    def test_item_de_compra_calcula_total_a_partir_do_preco_unitario_e_copia_identificador_de_lote(self):
+        item = self.comprar_ingrediente(
+            self.farinha,
+            "12.500",
+            "31.25",
+            "2026-04-10",
+            lote="FAR-0426-A",
+        )
+
+        self.assertEqual(item.preco_unitario, Decimal("2.5"))
+        self.assertEqual(item.total, Decimal("31.25"))
+        self.assertEqual(item.lote_ingrediente.identificador_lote, "FAR-0426-A")
+
+    def test_compra_converte_quantidade_comprada_para_quantidade_de_estoque(self):
+        farinha_trigo = Ingrediente.objects.create(
+            nome="Farinha de trigo",
+            categoria=self.categoria_ingrediente,
+        )
+        farinha_1kg = ApresentacaoIngrediente.objects.create(
+            ingrediente=farinha_trigo,
+            nome="pacote de 1kg",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        item = CompraItem.objects.create(
+            compra=self.compra(),
+            ingrediente_apresentacao=farinha_1kg,
+            quantidade=Decimal("3"),
+            preco_unitario=Decimal("8.5000"),
+            data_validade=as_date("2026-04-01"),
+        )
+
+        self.assertEqual(item.total, Decimal("25.50"))
+        self.assertEqual(item.quantidade_estoque, Decimal("3000.000"))
+        self.assertEqual(item.lote_ingrediente.quantidade_disponivel, Decimal("3000.000"))
+        farinha_trigo.refresh_from_db()
+        self.assertEqual(farinha_trigo.unidade, UnidadeMedida.GRAMA)
+        self.assertEqual(farinha_trigo.preco_unitario_atual, Decimal("0.008500"))
+
+    def test_preco_unitario_de_estoque_preserva_seis_casas_decimais_para_valores_pequenos(self):
+        farinha_trigo = Ingrediente.objects.create(
+            nome="Farinha de trigo comum",
+            categoria=self.categoria_ingrediente,
+        )
+        pacote_5kg = ApresentacaoIngrediente.objects.create(
+            ingrediente=farinha_trigo,
+            nome="pacote de 5kg",
+            quantidade=Decimal("5"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        item = CompraItem.objects.create(
+            compra=self.compra(),
+            ingrediente_apresentacao=pacote_5kg,
+            quantidade=Decimal("2"),
+            preco_unitario=Decimal("18.990000"),
+            data_validade=as_date("2026-04-01"),
+        )
+
+        farinha_trigo.refresh_from_db()
+        self.assertEqual(item.total, Decimal("37.980000"))
+        self.assertEqual(item.quantidade_estoque, Decimal("10000.000"))
+        self.assertEqual(farinha_trigo.preco_unitario_atual, Decimal("0.003798"))
+
+    def test_alterar_preco_de_compra_com_custo_fracionado_atualiza_lote_sem_erro(self):
+        pacote_com_30 = ApresentacaoIngrediente.objects.create(
+            ingrediente=self.ovo,
+            nome="pacote com 30",
+            quantidade=Decimal("30"),
+            unidade=UnidadeMedida.PACOTE,
+        )
+        item = CompraItem.objects.create(
+            compra=self.compra(),
+            ingrediente_apresentacao=pacote_com_30,
+            quantidade=Decimal("1"),
+            preco_unitario=Decimal("4.000000"),
+            data_validade=as_date("2026-04-01"),
+        )
+
+        item.preco_unitario = Decimal("3.990000")
+        item.save()
+
+        item.lote_ingrediente.refresh_from_db()
+        self.ovo.refresh_from_db()
+        self.assertEqual(item.quantidade_estoque, Decimal("30.000"))
+        self.assertEqual(item.custo_unitario_estoque, Decimal("0.133000"))
+        self.assertEqual(item.lote_ingrediente.custo_unitario, Decimal("0.133000"))
+        self.assertEqual(self.ovo.preco_unitario_atual, Decimal("0.133000"))
+
+    def test_apresentacoes_identificam_o_mesmo_ingrediente_em_formatos_de_compra_diferentes(self):
+        farinha_trigo = Ingrediente.objects.create(
+            nome="Farinha de trigo",
+            categoria=self.categoria_ingrediente,
+        )
+        pacote_1kg = ApresentacaoIngrediente.objects.create(
+            ingrediente=farinha_trigo,
+            nome="pacote de 1kg",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.QUILO,
+        )
+        pacote_5kg = ApresentacaoIngrediente.objects.create(
+            ingrediente=farinha_trigo,
+            nome="pacote de 5kg",
+            quantidade=Decimal("5"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        self.assertEqual(str(pacote_1kg), "Farinha de trigo (pacote de 1kg)")
+        self.assertEqual(str(pacote_5kg), "Farinha de trigo (pacote de 5kg)")
+        self.assertEqual(pacote_5kg.quantidade_estoque_para_compra(Decimal("2")), Decimal("10000.000"))
+
+    def test_apresentacao_em_pacote_de_item_unitario_converte_para_unidades(self):
+        ovos = Ingrediente.objects.create(
+            nome="Ovos",
+            categoria=self.categoria_ingrediente,
+        )
+        pacote_com_30 = ApresentacaoIngrediente.objects.create(
+            ingrediente=ovos,
+            nome="pacote com 30",
+            quantidade=Decimal("30"),
+            unidade=UnidadeMedida.PACOTE,
+        )
+
+        ovos.refresh_from_db()
+        self.assertEqual(ovos.unidade, UnidadeMedida.UNIDADE)
+        self.assertEqual(pacote_com_30.quantidade_estoque_para_compra(Decimal("1")), Decimal("30.000"))
+        self.assertEqual(pacote_com_30.quantidade_estoque_para_compra(Decimal("2")), Decimal("60.000"))
+
+    def test_excluir_apresentacoes_libera_nova_dimensao_de_unidade(self):
+        ingrediente = Ingrediente.objects.create(
+            nome="Ingrediente unidade flexivel",
+            categoria=self.categoria_ingrediente,
+        )
+        pacote = ApresentacaoIngrediente.objects.create(
+            ingrediente=ingrediente,
+            nome="pacote com 10",
+            quantidade=Decimal("10"),
+            unidade=UnidadeMedida.PACOTE,
+        )
+        ingrediente.refresh_from_db()
+        self.assertEqual(ingrediente.unidade, UnidadeMedida.UNIDADE)
+
+        pacote.delete()
+        litro = ApresentacaoIngrediente.objects.create(
+            ingrediente=ingrediente,
+            nome="garrafa de 1l",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.LITRO,
+        )
+
+        ingrediente.refresh_from_db()
+        self.assertEqual(ingrediente.unidade, UnidadeMedida.MILILITRO)
+        self.assertEqual(litro.quantidade_estoque_para_compra(Decimal("2")), Decimal("2000.000"))
+
+    def test_apresentacao_usada_em_compra_nao_pode_ser_excluida(self):
+        item = self.comprar_ingrediente(self.ovo_apresentacao, "10", "20.00", "2026-04-01")
+
+        with self.assertRaises(ProtectedError):
+            item.ingrediente_apresentacao.delete()
+
+        self.assertTrue(ApresentacaoIngrediente.objects.filter(pk=self.ovo_apresentacao.pk).exists())
+
+    def test_apresentacao_de_ingrediente_bloqueia_unidade_incompativel(self):
+        farinha_trigo = Ingrediente.objects.create(
+            nome="Farinha de trigo para compatibilidade",
+            categoria=self.categoria_ingrediente,
+        )
+        ApresentacaoIngrediente.objects.create(
+            ingrediente=farinha_trigo,
+            nome="pacote de 1kg",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        with self.assertRaises(ValidationError):
+            ApresentacaoIngrediente.objects.create(
+                ingrediente=farinha_trigo,
+                nome="garrafa de 1l",
+                quantidade=Decimal("1"),
+                unidade=UnidadeMedida.LITRO,
+            )
+
+    def test_apresentacao_de_consumivel_bloqueia_unidade_incompativel(self):
+        embalagem = Consumivel.objects.create(
+            nome="Embalagem para compatibilidade",
+            categoria=self.categoria_consumivel,
+        )
+        ApresentacaoConsumivel.objects.create(
+            consumivel=embalagem,
+            nome="caixa com 100 unidades",
+            quantidade=Decimal("100"),
+            unidade=UnidadeMedida.UNIDADE,
+        )
+
+        with self.assertRaises(ValidationError):
+            ApresentacaoConsumivel.objects.create(
+                consumivel=embalagem,
+                nome="pacote de 1kg",
+                quantidade=Decimal("1"),
+                unidade=UnidadeMedida.QUILO,
+            )
+
+
+class CompraItemAdminFormTests(GestaoBaseTestCase):
+    def test_form_de_compra_mantem_apenas_ingrediente_quando_tipo_for_ingrediente(self):
+        form = CompraItemAdminForm(data={
+            "compra": self.compra().id,
+            "tipo_item": CompraItemAdminForm.TIPO_INGREDIENTE,
+            "ingrediente_apresentacao": self.farinha_apresentacao.id,
+            "consumivel_apresentacao": self.caixa_apresentacao.id,
+            "identificador_lote": "FAR-001",
+            "quantidade": "10.000",
+            "preco_unitario": "0.5000",
+            "data_validade": "2026-04-01",
+        })
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["ingrediente_apresentacao"], self.farinha_apresentacao)
+        self.assertIsNone(form.cleaned_data["consumivel_apresentacao"])
+
+    def test_form_de_compra_exige_consumivel_quando_tipo_for_consumivel(self):
+        form = CompraItemAdminForm(data={
+            "compra": self.compra().id,
+            "tipo_item": CompraItemAdminForm.TIPO_CONSUMIVEL,
+            "quantidade": "10.000",
+            "preco_unitario": "0.5000",
+            "data_validade": "2026-04-01",
+        })
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("consumivel_apresentacao", form.errors)
+
+    def test_compra_de_ingrediente_exige_validade_e_nao_aceita_validade_antes_da_compra(self):
+        with self.assertRaises(ValidationError):
+            self.comprar_ingrediente(self.farinha, "1000", "10.00", None)
+
+        with self.assertRaises(ValidationError):
+            self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-02-28", data="2026-03-01")
+
+        item = self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-03-01", data="2026-03-01")
+        self.assertEqual(str(item.lote_ingrediente.data_validade), "2026-03-01")
+
+    def test_custo_de_produto_combina_receita_consumivel_trabalho_adicionais_e_margem(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00")
+
+        produto = self.criar_produto()
+        profissional = Profissional.objects.create(nome="Cozinha", custo_hora=Decimal("30.00"))
+        ReceitaTrabalho.objects.create(
+            receita=produto.receitas.get().receita,
+            profissional=profissional,
+            horas=Decimal("0.25"),
+        )
+        ProdutoTrabalho.objects.create(produto=produto, profissional=profissional, horas=Decimal("0.50"))
+        tipo_adicional = TipoAdicionalProduto.objects.create(nome="Perdas")
+        ProdutoAdicionalPercentual.objects.create(produto=produto, tipo=tipo_adicional, percentual=Decimal("10"))
+
+        self.assertEqual(produto.receitas.get().receita.custo_trabalho, Decimal("7.5000"))
+        self.assertEqual(produto.custo_componentes, Decimal("9.75000"))
+        self.assertEqual(produto.custo_trabalho, Decimal("15.0000"))
+        self.assertEqual(produto.subtotal_pre_adicionais, Decimal("24.75000"))
+        self.assertEqual(produto.total_adicionais, Decimal("2.47500"))
+        self.assertEqual(produto.preco_sugerido, Decimal("40.837500"))
+
+
+class ReceitaUnidadeTests(GestaoBaseTestCase):
+    def test_ingrediente_da_receita_usa_unidade_base_do_ingrediente(self):
+        receita = Receita.objects.create(
+            nome="Omelete",
+            rendimento_quantidade=Decimal("1"),
+            rendimento_unidade=UnidadeMedida.UNIDADE,
+        )
+
+        item = ReceitaIngrediente.objects.create(
+            receita=receita,
+            ingrediente=self.ovo,
+            quantidade=Decimal("2"),
+            unidade=UnidadeMedida.GRAMA,
+        )
+
+        self.assertEqual(item.unidade, UnidadeMedida.UNIDADE)
+        self.assertEqual(item.quantidade_em_estoque, Decimal("2.000"))
+
+    def test_receita_componente_usa_unidade_de_rendimento_da_receita_base(self):
+        massa = Receita.objects.create(
+            nome="Massa componente",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ravioli = Receita.objects.create(
+            nome="Ravioli com componente",
+            rendimento_quantidade=Decimal("10"),
+            rendimento_unidade=UnidadeMedida.UNIDADE,
+        )
+
+        item = ReceitaReceita.objects.create(
+            receita=ravioli,
+            receita_base=massa,
+            quantidade=Decimal("250"),
+            unidade=UnidadeMedida.LITRO,
+        )
+
+        self.assertEqual(item.unidade, UnidadeMedida.GRAMA)
+        self.assertEqual(item.quantidade_em_estoque, Decimal("250.000"))
+
+    def test_componentes_do_produto_usam_unidades_automaticas_dos_itens(self):
+        massa = Receita.objects.create(
+            nome="Massa para produto",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        produto = Produto.objects.create(nome="Produto com unidades automaticas")
+
+        receita_item = ProdutoReceita.objects.create(
+            produto=produto,
+            receita=massa,
+            quantidade=Decimal("250"),
+            unidade=UnidadeMedida.LITRO,
+        )
+        ingrediente_item = ProdutoIngrediente.objects.create(
+            produto=produto,
+            ingrediente=self.ovo,
+            quantidade=Decimal("2"),
+            unidade=UnidadeMedida.GRAMA,
+        )
+        consumivel_item = ProdutoConsumivel.objects.create(
+            produto=produto,
+            consumivel=self.caixa,
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.LITRO,
+        )
+
+        self.assertEqual(receita_item.unidade, UnidadeMedida.GRAMA)
+        self.assertEqual(ingrediente_item.unidade, UnidadeMedida.UNIDADE)
+        self.assertEqual(consumivel_item.unidade, UnidadeMedida.UNIDADE)
+        self.assertEqual(receita_item.quantidade_em_estoque, Decimal("250.000"))
+        self.assertEqual(ingrediente_item.quantidade_em_estoque, Decimal("2.000"))
+        self.assertEqual(consumivel_item.quantidade_em_estoque, Decimal("1.000"))
+
+    def test_produto_tem_modo_de_preparo(self):
+        produto = Produto.objects.create(nome="Produto com preparo", modo_preparo="Assar e finalizar.")
+
+        produto.refresh_from_db()
+        self.assertEqual(produto.modo_preparo, "Assar e finalizar.")
+
+
+class ReceitaAdminPreviewTests(GestaoBaseTestCase):
+    def resposta_preview(self, tipo, pk, quantidade):
+        request = RequestFactory().get("/", {"quantidade": quantidade})
+        response = unidade_automatica_view(request, tipo, pk)
+        return json.loads(response.content)
+
+    def test_preview_de_ingrediente_retorna_unidade_e_custo_formatado(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+
+        resposta = self.resposta_preview("ingrediente", self.farinha.pk, "40")
+
+        self.assertEqual(resposta["unidade"], "g")
+        self.assertEqual(resposta["custo"], "R$ 0,80")
+
+    def test_preview_de_consumivel_retorna_unidade_e_custo_formatado(self):
+        self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
+
+        resposta = self.resposta_preview("consumivel", self.caixa.pk, "2")
+
+        self.assertEqual(resposta["unidade"], "un")
+        self.assertEqual(resposta["custo"], "R$ 2,00")
+
+    def test_preview_de_receita_componente_retorna_unidade_e_custo_formatado(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        massa = Receita.objects.create(
+            nome="Massa preview",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=massa, ingrediente=self.farinha, quantidade=Decimal("500"))
+
+        resposta = self.resposta_preview("receita", massa.pk, "250")
+
+        self.assertEqual(resposta["unidade"], "g")
+        self.assertEqual(resposta["custo"], "R$ 5,00")
+
+    def test_preview_de_trabalho_aceita_decimal_brasileiro(self):
+        profissional = Profissional.objects.create(nome="Cozinha", custo_hora=Decimal("30.00"))
+
+        resposta = self.resposta_preview("profissional", profissional.pk, "1,5")
+
+        self.assertEqual(resposta["unidade"], "-")
+        self.assertEqual(resposta["custo"], "R$ 45,00")
+
+
+class FormatacaoVisualTests(TestCase):
+    def test_formatacao_numerica_usa_duas_casas_e_agrupa_milhoes(self):
+        self.assertEqual(formatar_numero(Decimal("2000000")), "2.000.000,00")
+        self.assertEqual(formatar_numero(Decimal("2000.005")), "2.000,01")
+
+    def test_quantidade_converte_gramas_e_mililitros_para_unidade_superior(self):
+        self.assertEqual(formatar_quantidade(Decimal("2000000"), UnidadeMedida.GRAMA), "2.000,00 kg")
+        self.assertEqual(formatar_quantidade(Decimal("1500"), UnidadeMedida.MILILITRO), "1,50 L")
+        self.assertEqual(formatar_quantidade(Decimal("30"), UnidadeMedida.UNIDADE), "30,00 un")
+
+    def test_widget_decimal_do_admin_limita_exibicao_a_duas_casas(self):
+        self.assertEqual(DecimalInput().format_value(Decimal("3.000")), "3,00")
+        self.assertEqual(DecimalInput().format_value(Decimal("1234.567")), "1.234,57")
+
+    def test_lote_com_hashtag_usa_seis_digitos(self):
+        class LoteFake:
+            def __init__(self, pk, identificador_lote=""):
+                self.pk = pk
+                self.identificador_lote = identificador_lote
+
+        self.assertEqual(formatar_lote(LoteFake(7)), "#000007")
+        self.assertEqual(formatar_lote(LoteFake(7, "#12")), "#000012")
+        self.assertEqual(formatar_lote(LoteFake(7, "FAR-01")), "#000001")
+        self.assertEqual(formatar_lote(LoteFake(42, "LOTE-ABC")), "#000042")
+
+
+class AdminEndpointTests(GestaoBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.usuario = get_user_model().objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="senha-segura",
+        )
+        self.client.force_login(self.usuario)
+
+    def test_dashboard_do_admin_responde_e_mostra_metricas_principais(self):
+        response = self.client.get(reverse("gestao_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Dashboard")
+        self.assertContains(response, "Compras no mês")
+        self.assertContains(response, "Receita de vendas")
+        self.assertContains(response, "Margem de lucro")
+
+    def test_changelists_registradas_no_admin_responderem_sem_erro(self):
+        for model in django_admin.site._registry:
+            url = reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist")
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+
+    def test_add_views_registradas_no_admin_responderem_sem_erro(self):
+        request = RequestFactory().get("/")
+        request.user = self.usuario
+        for model, model_admin in django_admin.site._registry.items():
+            if not model_admin.has_add_permission(request):
+                continue
+            url = reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_add")
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertIn(response.status_code, [200, 302])
+
+    def test_endpoints_customizados_de_estoque_e_unidade_responderem(self):
+        self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+
+        painel = self.client.get(reverse("gestao_estoque_painel"))
+        detalhe = self.client.get(reverse("gestao_estoque_detalhe", args=["ingrediente", self.farinha.pk]))
+        unidade = self.client.get(reverse("gestao_unidade_automatica", args=["ingrediente", self.farinha.pk]), {"quantidade": "10"})
+        invalido = self.client.get(reverse("gestao_estoque_detalhe", args=["invalido", self.farinha.pk]))
+
+        self.assertEqual(painel.status_code, 200)
+        self.assertEqual(detalhe.status_code, 200)
+        self.assertEqual(unidade.status_code, 200)
+        self.assertEqual(invalido.status_code, 404)
+        self.assertEqual(json.loads(unidade.content)["unidade"], "g")
+        self.assertContains(painel, 'role="tab"')
+        self.assertContains(painel, "Produtos")
+        self.assertContains(painel, "Receitas")
+
+    def test_lista_de_receitas_une_rendimento_e_oculta_custo_por_unidade(self):
+        Receita.objects.create(
+            nome="Receita para lista",
+            rendimento_quantidade=Decimal("1500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+
+        response = self.client.get(reverse("admin:gestao_receita_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Rendimento")
+        self.assertContains(response, "1,50")
+        self.assertContains(response, "kg")
+        self.assertNotContains(response, "Rendimento unidade")
+        self.assertNotContains(response, "Custo por unidade de rendimento")
+
+    def test_buscas_do_admin_usa_textos_em_portugues(self):
+        response = self.client.get(reverse("admin:gestao_fornecedor_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Digite para pesquisar")
+        self.assertContains(response, "Pesquisar módulos e cadastros")
+        self.assertNotContains(response, "Type to search")
+        self.assertNotContains(response, "Search apps and models")
+
+    def test_lista_de_fornecedores_formata_telefone(self):
+        Fornecedor.objects.create(
+            identificador="FOR-TEL",
+            nome="Fornecedor telefone",
+            telefone="21987654321",
+        )
+
+        response = self.client.get(reverse("admin:gestao_fornecedor_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "(21) 98765-4321")
+        self.assertNotContains(response, "21987654321")
+
+    def test_lista_de_perdas_exibe_tipo_do_item_antes_do_lote(self):
+        item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        PerdaEstoque.objects.create(
+            lote_ingrediente=item.lote_ingrediente,
+            quantidade=Decimal("5"),
+            data="2026-03-10",
+            motivo="Teste de listagem",
+        )
+
+        response = self.client.get(reverse("admin:gestao_perdaestoque_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Tipo do item")
+        self.assertContains(response, "Data de validade")
+        self.assertContains(response, "Ingrediente")
+        self.assertContains(response, formatar_lote(item.lote_ingrediente))
+        self.assertContains(response, "01/04/2026")
+        self.assertNotContains(response, "válido até")
+
+    def test_lista_de_produtos_exibe_ativo_como_ultima_coluna(self):
+        admin_produto = ProdutoAdmin(Produto, django_admin.site)
+
+        self.assertEqual(admin_produto.list_display[-1], "ativo")
+
+    def test_listas_de_producao_exibem_lote_antes_do_item(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00", "2026-04-01")
+        produto = self.criar_produto()
+        producao_receita = self.produzir_receita_do_produto(produto)
+        producao_produto = ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-12",
+            data_validade="2026-04-12",
+        )
+
+        response_receita = self.client.get(reverse("admin:gestao_producaoreceita_changelist"))
+        response_produto = self.client.get(reverse("admin:gestao_producaoproduto_changelist"))
+
+        self.assertEqual(response_receita.status_code, 200)
+        self.assertContains(response_receita, "Lote")
+        self.assertContains(response_receita, formatar_lote(producao_receita.lote_receita))
+        self.assertEqual(response_produto.status_code, 200)
+        self.assertContains(response_produto, "Lote")
+        self.assertContains(response_produto, formatar_lote(producao_produto.lote_produto))
+
+    def test_filtros_unfold_usam_portugues_e_substituem_filtro_superior(self):
+        response = self.client.get(reverse("admin:gestao_compra_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Filtros")
+        self.assertContains(response, 'placeholder="De"')
+        self.assertContains(response, 'placeholder="Até"')
+        self.assertContains(response, "Por data de aquisição")
+        self.assertContains(response, "Aplicar filtros")
+        self.assertNotContains(response, 'placeholder="From"')
+        self.assertNotContains(response, 'placeholder="To"')
+        self.assertNotContains(response, "Date from")
+        self.assertNotContains(response, "Date to")
+        self.assertNotContains(response, "date_hierarchy")
+
+    def test_admins_sem_filtro_proprio_exibem_filtro_padrao_na_tabela(self):
+        urls = [
+            reverse("admin:gestao_cliente_changelist"),
+            reverse("admin:gestao_receita_changelist"),
+            reverse("admin:gestao_fornecedor_changelist"),
+            reverse("admin:gestao_tipoadicionalproduto_changelist"),
+        ]
+
+        for url in urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "Filtros")
+                self.assertContains(response, "Por criado em")
+                self.assertContains(response, "Data inicial")
+                self.assertContains(response, "Data final")
+                self.assertContains(response, "Aplicar filtros")
+
+    def test_login_do_admin_esta_em_portugues(self):
+        self.client.logout()
+
+        response = self.client.get(reverse("admin:login"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Bem-vindo de volta ao")
+        self.assertContains(response, "Voltar ao site")
+        self.assertContains(response, "Entrar")
+        self.assertNotContains(response, "Welcome back")
+        self.assertNotContains(response, "Return to site")
+        self.assertNotContains(response, "Log in")
+
+    def test_delete_view_protegida_retorna_ao_formulario_com_mensagem(self):
+        self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        url_alteracao = reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk])
+        url_exclusao = reverse("admin:gestao_ingrediente_delete", args=[self.farinha.pk])
+
+        response = self.client.get(url_exclusao, HTTP_REFERER=url_alteracao, follow=True)
+
+        self.assertRedirects(response, url_alteracao)
+        self.assertContains(response, "Não foi possível excluir")
+        self.assertContains(response, "já foi utilizado")
+        self.assertContains(response, "gestao/js/admin-messages.js")
+        self.assertTrue(Ingrediente.objects.filter(pk=self.farinha.pk).exists())
+
+    def test_delete_selected_protegida_retorna_a_lista_com_mensagem(self):
+        self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        url = reverse("admin:gestao_ingrediente_changelist")
+
+        response = self.client.post(
+            url,
+            {
+                "action": "delete_selected",
+                ACTION_CHECKBOX_NAME: [str(self.farinha.pk)],
+            },
+            follow=True,
+        )
+
+        self.assertRedirects(response, url)
+        self.assertContains(response, "Não foi possível excluir")
+        self.assertContains(response, "gestao/js/admin-messages.js")
+        self.assertTrue(Ingrediente.objects.filter(pk=self.farinha.pk).exists())
+
+    def test_contexto_do_dashboard_calcula_cards_sem_erro(self):
+        contexto = dashboard_context()
+
+        self.assertEqual(len(contexto["cards"]), 4)
+        self.assertIn("serie_mensal", contexto)
+        self.assertIn("alertas_estoque", contexto)
+
+    def test_dashboard_ignora_vendas_canceladas_em_receita_e_produtos_mais_vendidos(self):
+        produto = Produto.objects.create(nome="Produto dashboard", preco_venda_manual=Decimal("10.00"))
+        venda_ativa = Venda.objects.create(
+            cliente=self.cliente,
+            data=timezone.localdate(),
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda_ativa, produto=produto, quantidade=Decimal("2"))
+        venda_cancelada = Venda.objects.create(
+            cliente=self.cliente,
+            data=timezone.localdate(),
+            forma_pagamento=FormaPagamento.PIX,
+            status=StatusVenda.CANCELADA,
+        )
+        VendaItem.objects.create(venda=venda_cancelada, produto=produto, quantidade=Decimal("5"))
+
+        contexto = dashboard_context()
+
+        receita_card = next(card for card in contexto["cards"] if card["titulo"] == "Receita de vendas")
+        self.assertEqual(receita_card["valor"], Decimal("20.00000000"))
+        self.assertEqual(contexto["operacao"]["vendas"], 1)
+        self.assertIn("2,00", contexto["produtos_mais_vendidos"][0]["quantidade"])
+        self.assertIn("un", contexto["produtos_mais_vendidos"][0]["quantidade"])
+        self.assertEqual(contexto["produtos_mais_vendidos"][0]["receita"], "R$ 20,00")
+
+    def test_tabela_de_proximos_vencimentos_coloca_validade_na_primeira_coluna(self):
+        contexto = dashboard_context()
+
+        self.assertEqual(contexto["proximos_vencimentos_table"]["headers"][0], "Validade")
+
+
+class ReceitaDeleteTests(GestaoBaseTestCase):
+    def test_excluir_receita_com_lote_historico_eh_bloqueado(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        receita = Receita.objects.create(
+            nome="Receita historica",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.farinha, quantidade=Decimal("500"))
+        producao = ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        with self.assertRaises(ProtectedError):
+            receita.delete()
+
+        self.assertTrue(Receita.objects.filter(pk=receita.pk).exists())
+        self.assertTrue(ProducaoReceita.objects.filter(pk=producao.pk).exists())
+        self.assertTrue(LoteReceita.objects.filter(pk=producao.lote_receita.pk).exists())
+
+    def test_excluir_producao_processada_de_receita_eh_bloqueado_pelo_lote(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        producao = ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        with self.assertRaises(ProtectedError):
+            producao.delete()
+
+        self.assertTrue(ProducaoReceita.objects.filter(pk=producao.pk).exists())
+        self.assertTrue(LoteReceita.objects.filter(pk=producao.lote_receita.pk).exists())
+
+    def test_receita_historica_permite_alterar_campos_descritivos(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        receita = produto.receitas.get().receita
+        ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        receita.nome = "Massa com nome revisado"
+        receita.modo_preparo = "Misturar e sovar novamente."
+        receita.full_clean()
+        receita.save()
+
+        receita.refresh_from_db()
+        self.assertEqual(receita.nome, "Massa com nome revisado")
+
+    def test_receita_historica_nao_permite_alterar_rendimento(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        receita = produto.receitas.get().receita
+        ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        receita.rendimento_quantidade = Decimal("600")
+        with self.assertRaises(ValidationError):
+            receita.full_clean()
+
+    def test_produto_historico_permite_alterar_campos_descritivos(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
+        produto = self.criar_produto()
+        ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+        ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-11",
+            data_validade="2026-03-21",
+        )
+
+        produto.nome = "Produto com nome revisado"
+        produto.descricao = "Descrição revisada."
+        produto.modo_preparo = "Finalizar e embalar."
+        produto.full_clean()
+        produto.save()
+
+        produto.refresh_from_db()
+        self.assertEqual(produto.nome, "Produto com nome revisado")
+
+    def test_produto_historico_nao_permite_alterar_preco(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
+        produto = self.criar_produto()
+        ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+        ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-11",
+            data_validade="2026-03-21",
+        )
+
+        produto.preco_venda_manual = Decimal("99.00")
+        with self.assertRaises(ValidationError):
+            produto.full_clean()
+
+
+class EstoqueProducaoTests(GestaoBaseTestCase):
+    def test_producao_de_receita_debita_ingredientes_e_cria_lote_intermediario(self):
+        antigo = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        recente = self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-05-01")
+        produto = self.criar_produto()
+
+        producao = ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        antigo.lote_ingrediente.refresh_from_db()
+        recente.lote_ingrediente.refresh_from_db()
+
+        self.assertTrue(producao.estoque_processado)
+        self.assertEqual(antigo.lote_ingrediente.quantidade_disponivel, Decimal("0.000"))
+        self.assertEqual(recente.lote_ingrediente.quantidade_disponivel, Decimal("600.000"))
+        self.assertEqual(producao.lote_receita.quantidade_disponivel, Decimal("500.000"))
+
+    def test_receita_pode_consumir_outra_receita_na_producao(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-05-01")
+        massa = Receita.objects.create(
+            nome="Massa base intermediaria",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(
+            receita=massa,
+            ingrediente=self.farinha,
+            quantidade=Decimal("500"),
+            unidade=UnidadeMedida.GRAMA,
+        )
+        ravioli = Receita.objects.create(
+            nome="Ravioli com massa base",
+            rendimento_quantidade=Decimal("10"),
+            rendimento_unidade=UnidadeMedida.UNIDADE,
+        )
+        ReceitaReceita.objects.create(
+            receita=ravioli,
+            receita_base=massa,
+            quantidade=Decimal("250"),
+            unidade=UnidadeMedida.GRAMA,
+        )
+
+        self.assertEqual(ravioli.custo_receitas, Decimal("5.0000000000"))
+
+        lote_massa = ProducaoReceita.objects.create(
+            receita=massa,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        ).lote_receita
+        producao_ravioli = ProducaoReceita.objects.create(
+            receita=ravioli,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-11",
+            data_validade="2026-03-21",
+        )
+
+        lote_massa.refresh_from_db()
+        self.assertEqual(lote_massa.quantidade_disponivel, Decimal("250.000"))
+        self.assertEqual(producao_ravioli.lote_receita.quantidade_inicial, Decimal("10.000"))
+        self.assertEqual(
+            ProducaoReceitaConsumoReceita.objects.get(producao=producao_ravioli).quantidade,
+            Decimal("250.000"),
+        )
+
+    def test_producao_de_receita_bloqueia_consumo_de_receita_sem_estoque(self):
+        massa = Receita.objects.create(
+            nome="Massa sem estoque",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ravioli = Receita.objects.create(
+            nome="Ravioli sem massa",
+            rendimento_quantidade=Decimal("10"),
+            rendimento_unidade=UnidadeMedida.UNIDADE,
+        )
+        ReceitaReceita.objects.create(
+            receita=ravioli,
+            receita_base=massa,
+            quantidade=Decimal("250"),
+        )
+
+        with self.assertRaises(ValidationError):
+            ProducaoReceita.objects.create(
+                receita=ravioli,
+                quantidade=Decimal("1"),
+                data_producao="2026-03-11",
+                data_validade="2026-03-21",
+            )
+
+        self.assertEqual(LoteReceita.objects.count(), 0)
+
+    def test_producao_nao_aceita_quantidade_negativa(self):
+        produto = self.criar_produto()
+
+        with self.assertRaises(ValidationError):
+            ProducaoReceita.objects.create(
+                receita=produto.receitas.get().receita,
+                quantidade=Decimal("-1"),
+                data_producao="2026-03-10",
+                data_validade="2026-03-20",
+            )
+
+        with self.assertRaises(ValidationError):
+            ProducaoProduto.objects.create(
+                produto=produto,
+                quantidade=Decimal("-1"),
+                data_producao="2026-03-10",
+                data_validade="2026-03-20",
+            )
+
+    def test_producao_de_produto_debita_receitas_intermediarias_e_consumiveis_por_validade_mais_proxima(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-05-01")
+        caixa = self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
+        produto = self.criar_produto()
+        receita = produto.receitas.get().receita
+        lote_antigo = ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("0.2"),
+            data_producao="2026-03-01",
+            data_validade="2026-03-15",
+        ).lote_receita
+        lote_recente = ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-02",
+            data_validade="2026-03-30",
+        ).lote_receita
+
+        producao = ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("2"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        lote_antigo.refresh_from_db()
+        lote_recente.refresh_from_db()
+        caixa.lote_consumivel.refresh_from_db()
+
+        self.assertTrue(producao.estoque_processado)
+        self.assertEqual(lote_antigo.quantidade_disponivel, Decimal("0.000"))
+        self.assertEqual(lote_recente.quantidade_disponivel, Decimal("100.000"))
+        self.assertEqual(caixa.lote_consumivel.quantidade_disponivel, Decimal("8.000"))
+        self.assertEqual(producao.lote_produto.quantidade_disponivel, Decimal("2.000"))
+        self.assertEqual(str(producao.lote_produto.data_validade), "2026-03-20")
+
+    def test_producao_de_receita_nao_usa_lote_vencido_e_faz_rollback_quando_estoque_e_insuficiente(self):
+        vencido = self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-03-09")
+        valido = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-03-11")
+        produto = self.criar_produto()
+
+        with self.assertRaises(ValidationError):
+            ProducaoReceita.objects.create(
+                receita=produto.receitas.get().receita,
+                quantidade=Decimal("1"),
+                data_producao="2026-03-10",
+                data_validade="2026-03-20",
+            )
+
+        vencido.lote_ingrediente.refresh_from_db()
+        valido.lote_ingrediente.refresh_from_db()
+        self.assertEqual(vencido.lote_ingrediente.quantidade_disponivel, Decimal("1000.000"))
+        self.assertEqual(valido.lote_ingrediente.quantidade_disponivel, Decimal("100.000"))
+        self.assertEqual(LoteReceita.objects.count(), 0)
+
+    def test_producao_com_quantidades_decimais_proximas_usa_saldo_exato(self):
+        self.comprar_ingrediente(self.farinha, "333.333", "9.99", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "1.000", "1.00", "2027-01-01")
+
+        receita = Receita.objects.create(
+            nome="Massa pequena",
+            rendimento_quantidade=Decimal("3.000"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.farinha, quantidade=Decimal("1.000"))
+        produto = Produto.objects.create(nome="Teste decimal")
+        ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("1.000"))
+
+        ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("333.333"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-11",
+        )
+
+        lote = self.farinha.lotes.get()
+        self.assertEqual(lote.quantidade_disponivel, Decimal("0.000"))
+
+    def test_reduzir_compra_consumida_abaixo_do_saldo_disponivel_e_bloqueado(self):
+        item = self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        item.quantidade = Decimal("200")
+        with self.assertRaises(ValidationError):
+            item.save()
+
+        item.lote_ingrediente.refresh_from_db()
+        self.assertEqual(item.lote_ingrediente.quantidade_disponivel, Decimal("500.000"))
+
+    def test_painel_de_estoque_consolida_itens_e_detalha_lotes(self):
+        ingrediente_item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01", lote="FAR-01")
+        consumivel_item = self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01", lote="CX-01")
+        receita = Receita.objects.create(
+            nome="Receita em estoque",
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        lote_receita = LoteReceita.objects.create(
+            receita=receita,
+            quantidade_inicial=Decimal("500"),
+            quantidade_disponivel=Decimal("125"),
+            data_validade="2026-04-15",
+        )
+        produto = Produto.objects.create(nome="Produto em estoque")
+        producao_produto = ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("3"),
+            data_producao="2026-03-10",
+            data_validade="2026-04-10",
+        )
+
+        por_item = {(linha["tipo"], linha["item"].pk): linha for linha in linhas_estoque()}
+
+        self.assertEqual(por_item[("ingrediente", self.farinha.pk)]["quantidade"], Decimal("100.000"))
+        self.assertEqual(por_item[("consumivel", self.caixa.pk)]["quantidade"], Decimal("10.000"))
+        self.assertEqual(por_item[("receita", receita.pk)]["quantidade"], Decimal("125.000"))
+        self.assertEqual(por_item[("produto", produto.pk)]["quantidade"], Decimal("3.000"))
+        self.assertEqual(por_item[("ingrediente", self.farinha.pk)]["quantidade_com_unidade"], "100,00 g")
+        self.assertEqual(por_item[("consumivel", self.caixa.pk)]["quantidade_com_unidade"], "10,00 un")
+        self.assertEqual(por_item[("receita", receita.pk)]["quantidade_com_unidade"], "125,00 g")
+        self.assertEqual(por_item[("produto", produto.pk)]["quantidade_com_unidade"], "3,00 un")
+
+        detalhe_farinha = detalhe_estoque("ingrediente", self.farinha.pk)
+        detalhe_caixa = detalhe_estoque("consumivel", self.caixa.pk)
+        detalhe_receita = detalhe_estoque("receita", receita.pk)
+        detalhe_produto = detalhe_estoque("produto", produto.pk)
+
+        self.assertEqual(detalhe_farinha["lotes"][0]["obj"], ingrediente_item.lote_ingrediente)
+        self.assertEqual(detalhe_caixa["lotes"][0]["obj"], consumivel_item.lote_consumivel)
+        self.assertEqual(detalhe_receita["lotes"][0]["obj"], lote_receita)
+        self.assertEqual(detalhe_produto["lotes"][0]["obj"], producao_produto.lote_produto)
+
+    def test_extrato_de_estoque_mostra_entradas_e_saidas_com_data(self):
+        item = self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01", data="2026-03-01", lote="FAR-01")
+        produto = self.criar_produto()
+        ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+        PerdaEstoque.objects.create(
+            lote_ingrediente=item.lote_ingrediente,
+            quantidade=Decimal("25"),
+            data="2026-03-11",
+            motivo="Ajuste de teste",
+        )
+
+        movimentos = movimentos_estoque("ingrediente", self.farinha)
+
+        self.assertEqual([movimento["data"] for movimento in movimentos], [
+            as_date("2026-03-11"),
+            as_date("2026-03-10"),
+            as_date("2026-03-01"),
+        ])
+        self.assertEqual(movimentos[0]["saida"], Decimal("25"))
+        self.assertEqual(movimentos[1]["saida"], Decimal("500.000"))
+        self.assertEqual(movimentos[2]["entrada"], Decimal("1000.000"))
+        self.assertEqual(movimentos[0]["saldo_formatado"], "475,00 g")
+        self.assertEqual(movimentos[1]["saldo_formatado"], "500,00 g")
+        self.assertEqual(movimentos[2]["saldo_formatado"], "1,00 kg")
+
+
+class PerdaEstoqueTests(GestaoBaseTestCase):
+    def test_perda_de_ingrediente_debita_lote_e_bloqueia_quantidade_maior_que_saldo(self):
+        item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+
+        PerdaEstoque.objects.create(
+            lote_ingrediente=item.lote_ingrediente,
+            quantidade=Decimal("25"),
+            data="2026-03-10",
+            motivo="Validade comprometida",
+        )
+        item.lote_ingrediente.refresh_from_db()
+        self.assertEqual(item.lote_ingrediente.quantidade_disponivel, Decimal("75.000"))
+
+        with self.assertRaises(ValidationError):
+            PerdaEstoque.objects.create(
+                lote_ingrediente=item.lote_ingrediente,
+                quantidade=Decimal("80"),
+                data="2026-03-10",
+                motivo="Perda acima do saldo",
+            )
+
+    def test_perda_processada_nao_permite_alterar_lote_ou_quantidade(self):
+        item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        perda = PerdaEstoque.objects.create(
+            lote_ingrediente=item.lote_ingrediente,
+            quantidade=Decimal("10"),
+            data="2026-03-10",
+            motivo="Teste",
+        )
+
+        perda.quantidade = Decimal("11")
+        with self.assertRaises(ValidationError):
+            perda.save()
+
+    def test_perda_de_receita_intermediaria_debita_lote_de_receita(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        producao_receita = self.produzir_receita_do_produto(produto, quantidade="500")
+
+        PerdaEstoque.objects.create(
+            lote_receita=producao_receita.lote_receita,
+            quantidade=Decimal("125"),
+            data="2026-03-11",
+            motivo="Sobra descartada",
+        )
+
+        producao_receita.lote_receita.refresh_from_db()
+        self.assertEqual(producao_receita.lote_receita.quantidade_disponivel, Decimal("375.000"))
+
+    def test_formulario_de_perda_usa_tipo_para_manter_apenas_um_lote(self):
+        ingrediente_item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        consumivel_item = self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
+        form = PerdaEstoqueAdminForm(
+            data={
+                "tipo_item": "ingrediente",
+                "lote_ingrediente": ingrediente_item.lote_ingrediente.pk,
+                "lote_consumivel": consumivel_item.lote_consumivel.pk,
+                "quantidade": "10",
+                "data": "10/03/2026",
+                "motivo": "Ajuste de teste",
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["lote_ingrediente"], ingrediente_item.lote_ingrediente)
+        self.assertIsNone(form.cleaned_data["lote_consumivel"])
+
+    def test_lote_aparece_com_codigo_nome_e_validade_brasileira(self):
+        item = self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+
+        self.assertEqual(
+            str(item.lote_ingrediente),
+            f"{formatar_lote(item.lote_ingrediente)} - {item.lote_ingrediente.ingrediente} (válido até 01/04/2026)",
+        )
+
+
+class VendaEstoqueTests(GestaoBaseTestCase):
+    def criar_lotes_de_produto(self):
+        self.comprar_ingrediente(self.farinha, "2000", "40.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "20", "20.00", "2027-01-01")
+        produto = self.criar_produto()
+        self.produzir_receita_do_produto(produto, quantidade="1000", data="2026-03-01", validade="2026-03-30")
+        ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-01",
+            data_validade="2026-03-15",
+        )
+        ProducaoProduto.objects.create(
+            produto=produto,
+            quantidade=Decimal("3"),
+            data_producao="2026-03-02",
+            data_validade="2026-03-30",
+        )
+        return produto
+
+    def test_venda_nao_aceita_entrega_anterior_a_data_da_venda(self):
+        venda = Venda(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-09",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+
+        with self.assertRaises(ValidationError):
+            venda.save()
+
+    def test_venda_pronta_para_entrega_reserva_produtos_por_validade_mais_proxima(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("2"))
+
+        venda.status = StatusVenda.PRONTA_ENTREGA
+        venda.save()
+
+        venda.refresh_from_db()
+        lotes = list(produto.lotes.order_by("data_validade"))
+        self.assertTrue(venda.estoque_reservado)
+        self.assertEqual(lotes[0].quantidade_disponivel, Decimal("0.000"))
+        self.assertEqual(lotes[1].quantidade_disponivel, Decimal("2.000"))
+        self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 2)
+
+        venda.status = StatusVenda.ENTREGUE
+        venda.save()
+        self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 2)
+
+    def test_item_de_venda_usa_preco_do_produto_e_ignora_preco_digitado(self):
+        produto = Produto.objects.create(nome="Produto venda preço", preco_venda_manual=Decimal("12.34"))
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+
+        item = VendaItem.objects.create(
+            venda=venda,
+            produto=produto,
+            quantidade=Decimal("2"),
+            preco_unitario=Decimal("1.00"),
+        )
+
+        self.assertEqual(item.preco_unitario, Decimal("12.340000"))
+        self.assertEqual(item.total, Decimal("24.680000"))
+
+    def test_cancelar_venda_estorna_produtos_reservados_ao_estoque(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("2"))
+        venda.status = StatusVenda.PRONTA_ENTREGA
+        venda.save()
+
+        venda.cancelar()
+
+        venda.refresh_from_db()
+        lotes = list(produto.lotes.order_by("data_validade"))
+        self.assertEqual(venda.status, StatusVenda.CANCELADA)
+        self.assertFalse(venda.estoque_reservado)
+        self.assertEqual(lotes[0].quantidade_disponivel, Decimal("1.000"))
+        self.assertEqual(lotes[1].quantidade_disponivel, Decimal("3.000"))
+        self.assertFalse(ReservaVendaProduto.objects.filter(venda_item__venda=venda).exists())
+
+    def test_venda_cancelada_nao_volta_para_outro_status(self):
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+            status=StatusVenda.CANCELADA,
+        )
+
+        venda.status = StatusVenda.RECEBIDO
+        with self.assertRaises(ValidationError):
+            venda.full_clean()
+
+    def test_venda_com_reserva_nao_pode_ser_excluida(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("1"))
+        venda.status = StatusVenda.PRONTA_ENTREGA
+        venda.save()
+
+        with self.assertRaises(ProtectedError):
+            venda.delete()
+
+        self.assertTrue(Venda.objects.filter(pk=venda.pk).exists())
+        self.assertTrue(ReservaVendaProduto.objects.filter(venda_item__venda=venda).exists())
+
+    def test_venda_com_estoque_insuficiente_nao_debita_parcialmente(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("5"))
+
+        with self.assertRaises(ValidationError):
+            venda.status = StatusVenda.PRONTA_ENTREGA
+            venda.save()
+
+        self.assertEqual(list(produto.lotes.order_by("data_validade").values_list("quantidade_disponivel", flat=True)), [
+            Decimal("1.000"),
+            Decimal("3.000"),
+        ])
+        venda.refresh_from_db()
+        self.assertFalse(venda.estoque_reservado)
+
+    def test_venda_entregue_a_partir_de_recebida_reserva_estoque(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("1"))
+
+        venda.status = StatusVenda.ENTREGUE
+        venda.save()
+
+        venda.refresh_from_db()
+        self.assertTrue(venda.estoque_reservado)
+        self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 1)

@@ -1,0 +1,293 @@
+.dashboard-page a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.dashboard-page a:hover {
+    text-decoration: underline;
+}
+
+/* ============================================
+   Layout melhorado para gráfico de compras/receita/lucro
+   ============================================ */
+.dashboard-chart-enhanced {
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+.dashboard-month-row {
+    display: grid;
+    grid-template-columns: 5rem 1fr 1fr 1fr;
+    gap: 1.5rem;
+    align-items: stretch;
+}
+
+.dashboard-month-label {
+    display: flex;
+    align-items: center;
+    font-weight: 600;
+    color: var(--color-font-important-light);
+    white-space: nowrap;
+}
+
+.dark .dashboard-month-label {
+    color: var(--color-font-important-dark);
+}
+
+.dashboard-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.dashboard-metric__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.dashboard-metric__value {
+    font-weight: 600;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Barras melhoradas - novas cores */
+.dashboard-chart__bar {
+    border-radius: 0.25rem;
+    height: 1.5rem;
+    min-width: 0.125rem;
+    transition: all 0.3s ease;
+}
+
+.dashboard-chart__bar--compras-new {
+    background: linear-gradient(90deg, #ef4444, #dc2626);
+}
+
+.dashboard-chart__bar--vendas-new {
+    background: linear-gradient(90deg, #22c55e, #16a34a);
+}
+
+.dashboard-chart__bar--lucro-new {
+    background: linear-gradient(90deg, #3b82f6, #2563eb);
+}
+
+.dashboard-chart__bar:hover {
+    filter: brightness(1.1);
+}
+
+.dashboard-dot {
+    border-radius: 999px;
+    display: inline-block;
+    height: 0.5rem;
+    width: 0.5rem;
+}
+
+.dashboard-dot--compras-new {
+    background-color: #dc2626;
+}
+
+.dashboard-dot--vendas-new {
+    background-color: #16a34a;
+}
+
+.dashboard-dot--lucro-new {
+    background-color: #2563eb;
+}
+
+/* ============================================
+   Layout clássico (mantido para compatibilidade)
+   ============================================ */
+.dashboard-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+}
+
+.dashboard-chart__row {
+    align-items: center;
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: 4.5rem minmax(0, 1fr) 8rem;
+}
+
+.dashboard-chart__label,
+.dashboard-chart__value {
+    color: var(--color-base-500);
+    font-size: 0.875rem;
+    white-space: nowrap;
+}
+
+.dashboard-chart__value {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.dashboard-chart__bars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.dashboard-chart__bar--vendas {
+    background: var(--color-primary-600);
+}
+
+.dashboard-chart__bar--compras {
+    background: var(--color-base-500);
+}
+
+.dashboard-chart__bar--lucro {
+    background: var(--color-green-600);
+}
+
+/* ============================================
+   KPIs - Operação no mês
+   ============================================ */
+.dashboard-kpis {
+    display: flex;
+    flex-direction: column;
+}
+
+.dashboard-kpis div {
+    align-items: center;
+    border-top: 1px solid var(--color-base-200);
+    display: flex;
+    justify-content: space-between;
+    padding: 0.75rem 0;
+}
+
+.dark .dashboard-kpis div {
+    border-color: var(--color-base-800);
+}
+
+.dashboard-kpis div:first-child {
+    border-top: 0;
+}
+
+.dashboard-kpis dt {
+    color: var(--color-base-500);
+}
+
+.dashboard-kpis dd,
+.dashboard-number {
+    font-variant-numeric: tabular-nums;
+}
+
+.dashboard-number .quantity-unit {
+    margin-left: auto;
+}
+
+/* ============================================
+   Tabelas
+   ============================================ */
+.dashboard-td {
+    align-items: center;
+    border-top: 1px solid var(--color-base-200);
+    display: flex;
+    font-size: 0.875rem;
+    gap: 1rem;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0.75rem;
+    text-align: left;
+}
+
+.dark .dashboard-td {
+    border-color: var(--color-base-800);
+}
+
+.dashboard-td::before {
+    color: var(--color-base-900);
+    content: attr(data-label);
+    display: flex;
+    font-weight: 600;
+    margin-right: auto;
+}
+
+.dark .dashboard-td::before {
+    color: var(--color-base-100);
+}
+
+@media (min-width: 1024px) {
+    .dashboard-td {
+        display: table-cell;
+    }
+
+    .dashboard-td::before {
+        display: none;
+    }
+
+    .dashboard-number {
+        text-align: right;
+    }
+}
+
+/* ============================================
+   Animações e efeitos adicionais
+   ============================================ */
+.dashboard-page section {
+    transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.dashboard-page section:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    transform: translateY(-1px);
+}
+
+.dark .dashboard-page section:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.dashboard-page .material-symbols-outlined {
+    transition: transform 0.2s ease;
+}
+
+.dashboard-page section:hover .material-symbols-outlined {
+    transform: scale(1.1);
+}
+
+/* Badges de tipo com melhor visual */
+.dashboard-page [class*="bg-blue-100"],
+.dashboard-page [class*="bg-green-100"],
+.dashboard-page [class*="bg-purple-100"],
+.dashboard-page [class*="bg-amber-100"],
+.dashboard-page [class*="bg-red-100"],
+.dashboard-page [class*="bg-orange-100"],
+.dashboard-page [class*="bg-yellow-100"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+/* Pulse para itens em risco */
+.dashboard-page [class*="bg-red-100"] {
+    animation: pulse-red 2s ease-in-out infinite;
+}
+
+@keyframes pulse-red {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.8;
+    }
+}
+
+/* Responsividade para mobile */
+@media (max-width: 768px) {
+    .dashboard-month-row {
+        grid-template-columns: 1fr;
+        gap: 1rem;
+    }
+
+    .dashboard-metric {
+        gap: 0.25rem;
+    }
+
+    .dashboard-metric__value {
+        font-size: 0.75rem;
+    }
+}

@@ -1,0 +1,27 @@
+.money-input {
+    align-items: center;
+    display: flex;
+    position: relative;
+    width: 100%;
+}
+
+.money-input__prefix {
+    color: currentColor;
+    font-size: 0.875rem;
+    left: 0.75rem;
+    pointer-events: none;
+    position: absolute;
+    z-index: 1;
+}
+
+.money-input input {
+    padding-left: 2.45rem;
+    width: 100%;
+}
+
+select.appearance-none {
+    -moz-appearance: none;
+    -webkit-appearance: none;
+    appearance: none;
+    background-image: none;
+}

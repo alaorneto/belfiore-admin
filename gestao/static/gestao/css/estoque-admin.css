@@ -1,0 +1,152 @@
+.estoque-painel {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.estoque-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 0.25rem;
+}
+
+.estoque-tab {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    color: var(--color-base-400);
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 1rem;
+    font-weight: 600;
+    gap: 0.5rem;
+    padding: 0.5rem 0.25rem 0.625rem;
+    transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dark .estoque-tab {
+    color: var(--color-base-500);
+}
+
+.estoque-tab:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-font-important-light);
+}
+
+.dark .estoque-tab:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-font-important-dark);
+}
+
+.estoque-tab .material-symbols-outlined {
+    font-size: 1.125rem;
+}
+
+.estoque-tab[aria-selected="true"] {
+    background: transparent;
+    border-bottom-color: var(--color-primary-600);
+    color: var(--color-primary-600);
+    font-weight: 700;
+}
+
+.dark .estoque-tab[aria-selected="true"] {
+    background: transparent;
+    border-bottom-color: var(--color-primary-500);
+    color: var(--color-primary-500);
+}
+
+.estoque-tab[aria-selected="true"]:hover {
+    background: transparent;
+    border-bottom-color: var(--color-primary-600);
+    color: var(--color-primary-600);
+}
+
+.dark .estoque-tab[aria-selected="true"]:hover {
+    background: transparent;
+    border-bottom-color: var(--color-primary-500);
+    color: var(--color-primary-500);
+}
+
+.estoque-table {
+    table-layout: fixed;
+    width: 100%;
+}
+
+.estoque-table--extrato {
+    min-width: 0;
+}
+
+.estoque-sort {
+    align-items: center;
+    color: inherit;
+    display: inline-flex;
+    font: inherit;
+    font-weight: inherit;
+    gap: 0.25rem;
+    max-width: 100%;
+}
+
+.estoque-sort .material-symbols-outlined {
+    color: var(--color-base-400);
+    font-size: 1rem;
+}
+
+.estoque-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.estoque-link:hover {
+    text-decoration: underline;
+}
+
+.estoque-table__item {
+    width: 67%;
+}
+
+.estoque-table__quantity {
+    text-align: right;
+    width: 21%;
+}
+
+.estoque-table__detail {
+    text-align: right;
+    width: 12%;
+}
+
+.estoque-number {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.estoque-number .quantity-unit {
+    margin-left: auto;
+}
+
+.estoque-table__date {
+    width: 12%;
+}
+
+.estoque-table__movement {
+    width: 15%;
+}
+
+.estoque-table__source {
+    width: 25%;
+}
+
+.estoque-table__lot {
+    width: 9%;
+}
+
+.estoque-table__entry,
+.estoque-table__exit,
+.estoque-table__balance {
+    text-align: right;
+    width: 12%;
+}

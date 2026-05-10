@@ -1,0 +1,78 @@
+{% extends "admin/base_site.html" %}
+{% load static unfold %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'gestao/css/dashboard-admin.css' %}?v=5">
+{% endblock %}
+
+{% block content %}
+<div class="dashboard-page">
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {% for card in dashboard.cards %}
+            {% component "unfold/components/card.html" with icon=card.icone icon_class="text-primary-600 dark:text-primary-500" %}
+                <h2 class="font-medium text-font-subtle-light text-sm dark:text-font-subtle-dark">{{ card.titulo }}</h2>
+                <p class="mt-3 font-semibold text-2xl text-font-important-light tabular-nums dark:text-font-important-dark">{{ card.valor_formatado }}</p>
+                <p class="mt-2 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+                    Anterior: <span class="tabular-nums">{{ card.anterior_formatado }}</span>
+                </p>
+                <p class="mt-1 text-sm">
+                    <span class="{% if card.variacao is not None and card.variacao < 0 %}text-red-600 dark:text-red-500{% else %}text-primary-600 dark:text-primary-500{% endif %} tabular-nums">
+                        {{ card.variacao_formatada }}
+                    </span>
+                    <span class="text-font-subtle-light dark:text-font-subtle-dark">{{ card.detalhe }}</span>
+                </p>
+            {% endcomponent %}
+        {% endfor %}
+    </div>
+
+    <div class="grid gap-4 mt-6 xl:grid-cols-3">
+        <div class="xl:col-span-2">
+            {% component "unfold/components/card.html" with title="Compras, receita e lucro" %}
+                {% component "unfold/components/chart/bar.html" with data=dashboard.serie_mensal_chart height=260 %}{% endcomponent %}
+
+                <div class="flex gap-6 mt-6 text-sm text-font-subtle-light dark:text-font-subtle-dark flex-wrap border-t border-base-200 pt-4 dark:border-base-800">
+                    <span class="inline-flex items-center gap-2">
+                        <span class="dashboard-dot dashboard-dot--compras-new"></span>
+                        <span>Compras</span>
+                    </span>
+                    <span class="inline-flex items-center gap-2">
+                        <span class="dashboard-dot dashboard-dot--vendas-new"></span>
+                        <span>Receita de vendas</span>
+                    </span>
+                    <span class="inline-flex items-center gap-2">
+                        <span class="dashboard-dot dashboard-dot--lucro-new"></span>
+                        <span>Lucro bruto</span>
+                    </span>
+                </div>
+            {% endcomponent %}
+        </div>
+
+        {% component "unfold/components/card.html" with title="Operação no mês" %}
+            <dl class="dashboard-kpis">
+                <div><dt>Vendas</dt><dd>{{ dashboard.operacao.vendas }}</dd></div>
+                <div><dt>Vendas pendentes</dt><dd>{{ dashboard.operacao.vendas_pendentes }}</dd></div>
+                <div><dt>Produções de receitas</dt><dd>{{ dashboard.operacao.producao_receitas }}</dd></div>
+                <div><dt>Produções de produtos</dt><dd>{{ dashboard.operacao.producao_produtos }}</dd></div>
+                <div><dt>Produtos ativos</dt><dd>{{ dashboard.operacao.produtos_ativos }}</dd></div>
+            </dl>
+        {% endcomponent %}
+    </div>
+
+    <div class="grid gap-4 mt-6 xl:grid-cols-2">
+        {% component "unfold/components/card.html" with title="Produtos mais vendidos" %}
+            {% component "unfold/components/table.html" with table=dashboard.produtos_mais_vendidos_table card_included=1 striped=1 %}{% endcomponent %}
+        {% endcomponent %}
+
+        {% component "unfold/components/card.html" with title="Menores saldos de estoque" %}
+            {% component "unfold/components/table.html" with table=dashboard.alertas_estoque_table card_included=1 striped=1 %}{% endcomponent %}
+        {% endcomponent %}
+    </div>
+
+    <div class="grid gap-4 mt-6">
+        {% component "unfold/components/card.html" with title="Próximos vencimentos (7 dias)" icon="schedule" icon_class="text-orange-600 dark:text-orange-500" %}
+            {% component "unfold/components/table.html" with table=dashboard.proximos_vencimentos_table card_included=1 striped=1 %}{% endcomponent %}
+        {% endcomponent %}
+    </div>
+</div>
+{% endblock %}
