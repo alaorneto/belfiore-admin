@@ -45,6 +45,10 @@
                         <span>Lucro bruto</span>
                     </span>
                 </div>
+
+                <div class="mt-6">
+                    {% component "unfold/components/table.html" with table=dashboard.serie_mensal_table card_included=1 striped=1 %}{% endcomponent %}
+                </div>
             {% endcomponent %}
         </div>
 

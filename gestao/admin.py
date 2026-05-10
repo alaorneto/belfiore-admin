@@ -89,14 +89,14 @@ from .models import (
 
 
 admin.site.site_header = "Belfiore - massas artesanais"
-admin.site.site_title = "Belfiore Admin"
+admin.site.site_title = "Administração Belfiore"
 admin.site.index_title = "Belfiore - massas artesanais"
 
 
 def dashboard_view(request):
     context = {
         **admin.site.each_context(request),
-        "title": "Dashboard",
+        "title": "Painel",
         "dashboard": dashboard_context(),
     }
     return TemplateResponse(request, "admin/gestao/dashboard.html", context)
@@ -152,6 +152,18 @@ class LocalizedAdminFieldsMixin:
         models.DateField: {"localize": True},
     }
 
+    def traduzir_opcoes_vazias(self, formfield):
+        if getattr(formfield, "empty_label", None) == "Select value":
+            formfield.empty_label = "Selecione"
+
+        if hasattr(formfield, "choices") and not hasattr(formfield.choices, "field"):
+            choices = list(formfield.choices)
+            if choices:
+                formfield.choices = [
+                    (value, "Selecione" if str(label) == "Select value" else label)
+                    for value, label in choices
+                ]
+
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
         if isinstance(db_field, models.DecimalField):
@@ -162,6 +174,7 @@ class LocalizedAdminFieldsMixin:
         elif isinstance(db_field, models.DateField):
             formfield.localize = True
             formfield.widget.is_localized = True
+        self.traduzir_opcoes_vazias(formfield)
         return formfield
 
 

@@ -186,7 +186,7 @@ UNFOLD = {
                 "collapsible": False,
                 "items": [
                     {
-                        "title": "Dashboard",
+                        "title": "Painel",
                         "icon": "dashboard",
                         "link": reverse_lazy("gestao_dashboard"),
                     },

@@ -6,6 +6,7 @@ import json
 from django.contrib import admin as django_admin
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
 from django.db.models.deletion import ProtectedError
 from django.test import RequestFactory, TestCase
@@ -680,7 +681,8 @@ class AdminEndpointTests(GestaoBaseTestCase):
         response = self.client.get(reverse("gestao_dashboard"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Dashboard")
+        self.assertContains(response, "Painel")
+        self.assertNotContains(response, "Dashboard")
         self.assertContains(response, "Compras no mês")
         self.assertContains(response, "Receita de vendas")
         self.assertContains(response, "Margem de lucro")
@@ -933,6 +935,64 @@ class AdminEndpointTests(GestaoBaseTestCase):
         self.assertNotContains(response, "Return to site")
         self.assertNotContains(response, "Log in")
 
+    def test_logout_do_admin_esta_em_portugues(self):
+        response = self.client.post(reverse("admin:logout"), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Você saiu da administração com sucesso")
+        self.assertContains(response, "Acessar novamente")
+        self.assertNotContains(response, "You have been successfully logged out")
+        self.assertNotContains(response, "Log in again")
+
+    def test_selects_do_admin_usam_textos_em_portugues(self):
+        response = self.client.get(reverse("admin:gestao_compra_add"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Selecione")
+        self.assertNotContains(response, "Select value")
+
+    def test_select2_customizado_usa_mensagens_em_portugues(self):
+        caminho = finders.find("unfold/js/select2.init.js")
+
+        self.assertIsNotNone(caminho)
+        self.assertIn("gestao", caminho)
+        with open(caminho, encoding="utf-8") as arquivo:
+            conteudo = arquivo.read()
+        self.assertIn("Buscando...", conteudo)
+        self.assertIn("Nenhum resultado encontrado", conteudo)
+        self.assertIn("Os resultados não puderam ser carregados.", conteudo)
+
+    def test_telas_principais_nao_exibem_textos_ingles_comuns(self):
+        urls = [
+            reverse("gestao_dashboard"),
+            reverse("gestao_estoque_painel"),
+            reverse("admin:gestao_compra_add"),
+            reverse("admin:gestao_venda_add"),
+            reverse("admin:gestao_receita_add"),
+            reverse("admin:gestao_produto_add"),
+            reverse("admin:gestao_perdaestoque_changelist"),
+            reverse("admin:gestao_fornecedor_changelist"),
+            reverse("admin:gestao_cliente_changelist"),
+        ]
+        textos_ingles = [
+            "Type to search",
+            "No results found",
+            "Reset filters",
+            "Select value",
+            "Searching...",
+            "Welcome back",
+            "Return to site",
+            "Log in again",
+            "You have been successfully logged out",
+        ]
+
+        for url in urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                for texto in textos_ingles:
+                    self.assertNotContains(response, texto)
+
     def test_delete_view_protegida_retorna_ao_formulario_com_mensagem(self):
         self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
         url_alteracao = reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk])
@@ -992,9 +1052,28 @@ class AdminEndpointTests(GestaoBaseTestCase):
         receita_card = next(card for card in contexto["cards"] if card["titulo"] == "Receita de vendas")
         self.assertEqual(receita_card["valor"], Decimal("20.00000000"))
         self.assertEqual(contexto["operacao"]["vendas"], 1)
+        self.assertEqual(contexto["serie_mensal_table"]["headers"], ["Mês", "Compras", "Receita de vendas", "Lucro bruto"])
+        self.assertIn("R$</span><span class=\"money-cell__value\">20,00", str(contexto["serie_mensal_table"]["rows"][0][2]))
         self.assertIn("2,00", contexto["produtos_mais_vendidos"][0]["quantidade"])
         self.assertIn("un", contexto["produtos_mais_vendidos"][0]["quantidade"])
         self.assertEqual(contexto["produtos_mais_vendidos"][0]["receita"], "R$ 20,00")
+
+    def test_dashboard_exibe_resumo_mensal_com_receita_e_lucro_mesmo_com_compras_maiores(self):
+        self.comprar_ingrediente(self.farinha, "1000", "1000.00", "2026-06-01", data=str(timezone.localdate()))
+        produto = Produto.objects.create(nome="Produto com venda pequena", preco_venda_manual=Decimal("10.00"))
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data=timezone.localdate(),
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("2"))
+
+        response = self.client.get(reverse("gestao_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Receita de vendas")
+        self.assertContains(response, "Lucro bruto")
+        self.assertContains(response, "R$</span><span class=\"money-cell__value\">20,00", html=False)
 
     def test_tabela_de_proximos_vencimentos_coloca_validade_na_primeira_coluna(self):
         contexto = dashboard_context()

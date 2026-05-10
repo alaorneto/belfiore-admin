@@ -362,6 +362,7 @@ def serie_mensal_chart(pontos):
                 "data": [float(ponto["compras"]) for ponto in pontos],
                 "backgroundColor": "rgb(220, 38, 38)",
                 "borderColor": "rgb(220, 38, 38)",
+                "minBarLength": 3,
                 "maxTicksXLimit": 4,
                 "displayYAxis": True,
             },
@@ -370,6 +371,7 @@ def serie_mensal_chart(pontos):
                 "data": [float(ponto["vendas"]) for ponto in pontos],
                 "backgroundColor": "rgb(22, 163, 74)",
                 "borderColor": "rgb(22, 163, 74)",
+                "minBarLength": 3,
                 "maxTicksXLimit": 4,
                 "displayYAxis": True,
             },
@@ -378,11 +380,27 @@ def serie_mensal_chart(pontos):
                 "data": [float(ponto["lucro"]) for ponto in pontos],
                 "backgroundColor": "rgb(37, 99, 235)",
                 "borderColor": "rgb(37, 99, 235)",
+                "minBarLength": 3,
                 "maxTicksXLimit": 4,
                 "displayYAxis": True,
             },
         ],
     })
+
+
+def serie_mensal_table(pontos):
+    return {
+        "headers": ["Mês", "Compras", "Receita de vendas", "Lucro bruto"],
+        "rows": [
+            [
+                mark_safe(f'<span class="font-medium text-font-important-light dark:text-font-important-dark">{ponto["label"]}</span>'),
+                dinheiro_html(ponto["compras"]),
+                dinheiro_html(ponto["vendas"]),
+                dinheiro_html(ponto["lucro"]),
+            ]
+            for ponto in pontos
+        ],
+    }
 
 
 def dashboard_context():
@@ -424,6 +442,7 @@ def dashboard_context():
         },
         "serie_mensal": serie,
         "serie_mensal_chart": serie_mensal_chart(serie),
+        "serie_mensal_table": serie_mensal_table(serie),
         "produtos_mais_vendidos": produtos,
         "produtos_mais_vendidos_table": produtos_mais_vendidos_table(produtos),
         "alertas_estoque": alertas,
