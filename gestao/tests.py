@@ -367,6 +367,50 @@ class PrecificacaoTests(GestaoBaseTestCase):
 
         self.assertTrue(ApresentacaoIngrediente.objects.filter(pk=self.ovo_apresentacao.pk).exists())
 
+    def test_pode_adicionar_nova_apresentacao_em_ingrediente_com_apresentacao_ja_usada(self):
+        self.comprar_ingrediente(self.farinha_apresentacao, "1000", "20.00", "2026-04-01")
+
+        pacote = ApresentacaoIngrediente.objects.create(
+            ingrediente=self.farinha,
+            nome="pacote de 1kg",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        self.assertEqual(pacote.ingrediente, self.farinha)
+        self.assertEqual(self.farinha.apresentacoes.count(), 2)
+
+    def test_pode_adicionar_nova_apresentacao_em_consumivel_com_apresentacao_ja_usada(self):
+        self.comprar_consumivel(self.caixa_apresentacao, "10", "10.00", "2026-04-01")
+
+        caixa_com_50 = ApresentacaoConsumivel.objects.create(
+            consumivel=self.caixa,
+            nome="caixa com 50",
+            quantidade=Decimal("50"),
+            unidade=UnidadeMedida.UNIDADE,
+        )
+
+        self.assertEqual(caixa_com_50.consumivel, self.caixa)
+        self.assertEqual(self.caixa.apresentacoes.count(), 2)
+
+    def test_apresentacao_usada_em_compra_nao_pode_ser_alterada(self):
+        self.comprar_ingrediente(self.farinha_apresentacao, "1000", "20.00", "2026-04-01")
+
+        self.farinha_apresentacao.nome = "grama revisada"
+
+        with self.assertRaises(ValidationError):
+            self.farinha_apresentacao.save()
+
+    def test_apresentacao_de_consumivel_usada_em_compra_nao_pode_ser_alterada_ou_excluida(self):
+        item = self.comprar_consumivel(self.caixa_apresentacao, "10", "10.00", "2026-04-01")
+
+        item.consumivel_apresentacao.quantidade = Decimal("2")
+        with self.assertRaises(ValidationError):
+            item.consumivel_apresentacao.save()
+
+        with self.assertRaises(ProtectedError):
+            item.consumivel_apresentacao.delete()
+
     def test_apresentacao_de_ingrediente_bloqueia_unidade_incompativel(self):
         farinha_trigo = Ingrediente.objects.create(
             nome="Farinha de trigo para compatibilidade",
@@ -691,6 +735,89 @@ class AdminEndpointTests(GestaoBaseTestCase):
         self.assertContains(response, "kg")
         self.assertNotContains(response, "Rendimento unidade")
         self.assertNotContains(response, "Custo por unidade de rendimento")
+
+    def test_formulario_de_ingrediente_renderiza_id_das_apresentacoes_existentes(self):
+        response = self.client.get(reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="apresentacoes-0-id"')
+        self.assertContains(response, f'value="{self.farinha_apresentacao.pk}"')
+
+    def test_formulario_de_consumivel_renderiza_id_das_apresentacoes_existentes(self):
+        response = self.client.get(reverse("admin:gestao_consumivel_change", args=[self.caixa.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="apresentacoes-0-id"')
+        self.assertContains(response, f'value="{self.caixa_apresentacao.pk}"')
+
+    def test_formulario_de_ingrediente_nao_renderiza_linha_extra_visivel(self):
+        ApresentacaoIngrediente.objects.create(
+            ingrediente=self.farinha,
+            nome="pacote de 1kg",
+            quantidade=Decimal("1"),
+            unidade=UnidadeMedida.QUILO,
+        )
+
+        response = self.client.get(reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="apresentacoes-TOTAL_FORMS" value="2"')
+        self.assertNotContains(response, 'name="apresentacoes-2-nome"')
+        self.assertContains(response, 'name="apresentacoes-__prefix__-nome"')
+
+    def test_formulario_de_consumivel_nao_renderiza_linha_extra_visivel(self):
+        ApresentacaoConsumivel.objects.create(
+            consumivel=self.caixa,
+            nome="caixa com 50",
+            quantidade=Decimal("50"),
+            unidade=UnidadeMedida.UNIDADE,
+        )
+
+        response = self.client.get(reverse("admin:gestao_consumivel_change", args=[self.caixa.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="apresentacoes-TOTAL_FORMS" value="2"')
+        self.assertNotContains(response, 'name="apresentacoes-2-nome"')
+        self.assertContains(response, 'name="apresentacoes-__prefix__-nome"')
+
+    def test_inlines_do_admin_nao_criam_linhas_vazias_visiveis_por_padrao(self):
+        for model_admin in django_admin.site._registry.values():
+            for inline_class in getattr(model_admin, "inlines", []):
+                with self.subTest(inline=inline_class.__name__):
+                    self.assertEqual(inline_class.extra, 0)
+
+    def test_venda_pronta_para_entrega_exibe_acao_de_marcar_entregue_no_formulario(self):
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+            status=StatusVenda.PRONTA_ENTREGA,
+        )
+        venda_admin = django_admin.site._registry[Venda]
+        request = RequestFactory().get("/")
+        request.user = self.usuario
+
+        actions = venda_admin.get_actions_submit_line(request, venda.pk)
+
+        self.assertIn("gestao_venda_marcar_entregue_submit", [action.action_name for action in actions])
+        self.assertIn("gestao_venda_cancelar_venda_submit", [action.action_name for action in actions])
+
+    def test_venda_recebida_nao_exibe_acao_de_marcar_entregue_no_formulario(self):
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        venda_admin = django_admin.site._registry[Venda]
+        request = RequestFactory().get("/")
+        request.user = self.usuario
+
+        actions = venda_admin.get_actions_submit_line(request, venda.pk)
+
+        self.assertNotIn("gestao_venda_marcar_entregue_submit", [action.action_name for action in actions])
+        self.assertIn("gestao_venda_cancelar_venda_submit", [action.action_name for action in actions])
 
     def test_buscas_do_admin_usa_textos_em_portugues(self):
         response = self.client.get(reverse("admin:gestao_fornecedor_changelist"))
@@ -1410,6 +1537,25 @@ class VendaEstoqueTests(GestaoBaseTestCase):
         venda.status = StatusVenda.ENTREGUE
         venda.save()
         self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 2)
+
+    def test_venda_pronta_para_entrega_pode_ser_marcada_como_entregue(self):
+        produto = self.criar_lotes_de_produto()
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal("1"))
+        venda.status = StatusVenda.PRONTA_ENTREGA
+        venda.save()
+
+        venda.marcar_entregue()
+
+        venda.refresh_from_db()
+        self.assertEqual(venda.status, StatusVenda.ENTREGUE)
+        self.assertTrue(venda.estoque_reservado)
+        self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 1)
 
     def test_item_de_venda_usa_preco_do_produto_e_ignora_preco_digitado(self):
         produto = Produto.objects.create(nome="Produto venda preço", preco_venda_manual=Decimal("12.34"))

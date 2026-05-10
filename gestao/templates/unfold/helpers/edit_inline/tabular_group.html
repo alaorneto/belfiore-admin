@@ -3,6 +3,8 @@
 <tbody class="form-group relative {% if nested_inline %}group/nested{% else %}group/parent{% endif %} {% if forloop.revcounter == 2 and inline_admin_formset.has_add_permission %}last{% endif %} {% if inline_admin_form.original or inline_admin_form.show_url %}original{% else %}template{% endif %}{% if forloop.last and inline_admin_formset.has_add_permission %} empty-form{% endif %}" {% if inline_admin_formset.opts.ordering_field %}x-sort:item{% endif %}>
     {% include "unfold/helpers/edit_inline/tabular_error.html" %}
 
+    {% include "unfold/helpers/edit_inline/tabular_title.html" %}
+
     <tr class="form-row has-[.delete:checked]:[&+.form-delete]:table-row ">
         {% spaceless %}
             {% for fieldset in inline_admin_form %}

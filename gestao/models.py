@@ -3,6 +3,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from .utils.formatacao import formatar_data_br, formatar_lote
@@ -250,8 +251,23 @@ class ApresentacaoItem(TimeStampedModel):
     def item_id(self):
         return getattr(self, f"{self.item_field_name}_id")
 
+    def usada_em_compra(self):
+        return bool(self.pk and self.itens_compra.exists())
+
+    def campos_protegidos_alterados(self):
+        if not self.pk:
+            return False
+        original = type(self).objects.get(pk=self.pk)
+        campos = [self.item_field_name, "nome", "quantidade", "unidade", "ativo"]
+        return any(getattr(original, campo) != getattr(self, campo) for campo in campos)
+
     def clean(self):
         super().clean()
+        if self.usada_em_compra() and self.campos_protegidos_alterados():
+            raise ValidationError(
+                "Esta apresentação já foi utilizada em compras e não pode ser alterada. "
+                "Cadastre uma nova apresentação para este item."
+            )
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.item_id:
             unidades = list(self.item.apresentacoes.exclude(pk=self.pk).values_list("unidade", flat=True)) + [self.unidade]
@@ -267,6 +283,11 @@ class ApresentacaoItem(TimeStampedModel):
             self.atualizar_unidade_base()
 
     def delete(self, *args, **kwargs):
+        if self.usada_em_compra():
+            raise ProtectedError(
+                "Esta apresentação já foi utilizada em compras e não pode ser excluída.",
+                [self],
+            )
         item = self.item
         resultado = super().delete(*args, **kwargs)
         if item:
@@ -1628,6 +1649,11 @@ class Venda(TimeStampedModel):
     def cancelar(self):
         with transaction.atomic():
             self.status = StatusVenda.CANCELADA
+            self.save(update_fields=["status", "estoque_reservado", "atualizado_em"])
+
+    def marcar_entregue(self):
+        with transaction.atomic():
+            self.status = StatusVenda.ENTREGUE
             self.save(update_fields=["status", "estoque_reservado", "atualizado_em"])
 
     def __str__(self):

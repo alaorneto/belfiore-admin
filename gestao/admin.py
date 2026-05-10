@@ -248,7 +248,7 @@ class ModelAdmin(LocalizedAdminFieldsMixin, UnfoldModelAdmin):
 
 
 class TabularInline(LocalizedAdminFieldsMixin, UnfoldTabularInline):
-    pass
+    extra = 0
 
 
 def receita_tem_uso_historico(receita):
@@ -608,7 +608,6 @@ class CompraItemAdminForm(forms.ModelForm):
 class CompraItemInline(CompraInlineBloqueada, TabularInline):
     model = CompraItem
     form = CompraItemAdminForm
-    extra = 1
     readonly_fields = ["total", "quantidade_estoque"]
     fields = [
         "tipo_item",
@@ -793,7 +792,6 @@ class CategoriaConsumivelAdmin(ModelAdmin):
 
 class ApresentacaoIngredienteInline(TabularInline):
     model = ApresentacaoIngrediente
-    extra = 1
     fields = ["nome", "quantidade", "unidade", "ativo"]
 
 
@@ -842,7 +840,6 @@ class IngredienteAdmin(ItemPrecificavelAdmin):
 
 class ApresentacaoConsumivelInline(TabularInline):
     model = ApresentacaoConsumivel
-    extra = 1
     fields = ["nome", "quantidade", "unidade", "ativo"]
 
 
@@ -867,7 +864,6 @@ class ConsumivelAdmin(ItemPrecificavelAdmin):
 class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaIngrediente
     empty_message = "Esta receita não possui ingredientes."
-    extra = 1
     autocomplete_fields = ["ingrediente"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
@@ -887,7 +883,6 @@ class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaReceita
     empty_message = "Esta receita não possui receitas componentes."
     fk_name = "receita"
-    extra = 1
     autocomplete_fields = ["receita_base"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["receita_base", "quantidade", "unidade_automatica", "custo_formatado"]
@@ -906,7 +901,6 @@ class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
 class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaTrabalho
     empty_message = "Esta receita não possui trabalho."
-    extra = 1
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
@@ -1170,7 +1164,6 @@ class TipoAdicionalProdutoAdmin(ModelAdmin):
 class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
     model = ProdutoReceita
     empty_message = "Este produto não possui receitas."
-    extra = 1
     autocomplete_fields = ["receita"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["receita", "quantidade", "unidade_automatica", "custo_formatado"]
@@ -1187,7 +1180,6 @@ class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
 class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
     model = ProdutoIngrediente
     empty_message = "Este produto não possui ingredientes."
-    extra = 1
     autocomplete_fields = ["ingrediente"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
@@ -1204,7 +1196,6 @@ class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
 class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
     model = ProdutoConsumivel
     empty_message = "Este produto não possui consumíveis."
-    extra = 1
     autocomplete_fields = ["consumivel"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["consumivel", "quantidade", "unidade_automatica", "custo_formatado"]
@@ -1221,7 +1212,6 @@ class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
 class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
     model = ProdutoTrabalho
     empty_message = "Este produto não possui trabalho."
-    extra = 1
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
@@ -1234,7 +1224,6 @@ class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
 class ProdutoAdicionalPercentualInline(ProdutoInlineBloqueada, TabularInline):
     model = ProdutoAdicionalPercentual
     empty_message = "Este produto não possui adicionais."
-    extra = 1
     autocomplete_fields = ["tipo"]
     readonly_fields = ["valor_formatado"]
     fields = ["tipo", "percentual", "valor_formatado"]
@@ -1660,7 +1649,6 @@ class ClienteAdmin(ModelAdmin):
 
 class VendaItemInline(VendaInlineBloqueada, TabularInline):
     model = VendaItem
-    extra = 1
     autocomplete_fields = ["produto"]
     readonly_fields = ["preco_unitario_formatado", "total"]
     fields = ["produto", "quantidade", "preco_unitario_formatado", "total"]
@@ -1742,7 +1730,7 @@ class VendaAdmin(ModelAdmin):
     readonly_fields = ["estoque_reservado"]
     inlines = [VendaItemInline]
     actions = ["marcar_pronta_para_entrega", "marcar_entregue", "cancelar_vendas"]
-    actions_submit_line = ["cancelar_venda_submit"]
+    actions_submit_line = ["marcar_entregue_submit", "cancelar_venda_submit"]
 
     class Media:
         js = ("gestao/js/admin-live-utils.js", "gestao/js/venda-admin.js")
@@ -1784,14 +1772,29 @@ class VendaAdmin(ModelAdmin):
         venda = get_object_or_404(Venda, pk=object_id)
         if venda.status == StatusVenda.CANCELADA:
             return []
-        return super().get_actions_submit_line(request, object_id)
+        prefixo_acao = f"{self.opts.app_label}_{self.opts.model_name}_"
+        nomes_disponiveis = {f"{prefixo_acao}cancelar_venda_submit"}
+        if venda.status == StatusVenda.PRONTA_ENTREGA:
+            nomes_disponiveis.add(f"{prefixo_acao}marcar_entregue_submit")
+        return [
+            action
+            for action in super().get_actions_submit_line(request, object_id)
+            if action.action_name in nomes_disponiveis
+        ]
 
     def has_delete_permission(self, request, obj=None):
         return super().has_delete_permission(request, obj)
 
     def save_model(self, request, obj, form, change):
         cancelamento_solicitado = "gestao_venda_cancelar_venda_submit" in request.POST
-        if change and venda_tem_uso_historico(obj) and form.changed_data and not cancelamento_solicitado:
+        entrega_solicitada = "gestao_venda_marcar_entregue_submit" in request.POST
+        if (
+            change
+            and venda_tem_uso_historico(obj)
+            and form.changed_data
+            and not cancelamento_solicitado
+            and not entrega_solicitada
+        ):
             messages.error(request, "Esta venda já movimentou estoque e não pode ser alterada.")
             return
         super().save_model(request, obj, form, change)
@@ -1803,9 +1806,20 @@ class VendaAdmin(ModelAdmin):
         texto = (
             "O estoque foi estornado e a venda permanece no histórico comercial."
             if obj.status == StatusVenda.CANCELADA
-            else "Por consistência do estoque e do histórico comercial, ela não pode ser alterada nem removida. Use a ação de cancelamento para devolver os produtos ao estoque."
+            else "Por consistência do estoque e do histórico comercial, os itens e valores não podem ser alterados. Use as ações do rodapé para marcar como entregue ou cancelar e devolver os produtos ao estoque."
         )
         return aviso_informativo_html(titulo, texto)
+
+    @action(description="Marcar como entregue", icon="check", variant=ActionVariant.SUCCESS)
+    def marcar_entregue_submit(self, request, obj):
+        try:
+            obj.marcar_entregue()
+        except ValidationError as exc:
+            mensagens = exc.messages if hasattr(exc, "messages") else [str(exc)]
+            for mensagem in mensagens:
+                messages.error(request, mensagem)
+        else:
+            messages.success(request, "Venda marcada como entregue com sucesso.")
 
     @action(description="Cancelar venda e devolver estoque", icon="undo", variant=ActionVariant.DANGER)
     def cancelar_venda_submit(self, request, obj):
@@ -1845,8 +1859,7 @@ class VendaAdmin(ModelAdmin):
     @admin.action(description="Marcar como entregue")
     def marcar_entregue(self, request, queryset):
         for venda in queryset:
-            venda.status = StatusVenda.ENTREGUE
-            venda.save()
+            venda.marcar_entregue()
 
     @admin.action(description="Cancelar venda e devolver estoque")
     def cancelar_vendas(self, request, queryset):
