@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Django dev server",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "manage.py", "runserver", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "Gunicorn (WSGI)",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "gunicorn", "config.wsgi", "--bind", "127.0.0.1:8001"],
+      "port": 8001
+    }
+  ]
+}

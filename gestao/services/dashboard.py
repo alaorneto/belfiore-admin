@@ -1,3 +1,14 @@
+"""Montagem do contexto do painel inicial (dashboard).
+
+Compara o mês atual com o anterior (compras, receita de vendas, lucro bruto e
+margem), monta a série dos últimos 6 meses para o gráfico, e lista produtos mais
+vendidos, alertas de estoque baixo e próximos vencimentos.
+
+Observação: o "lucro" usa o custo *atual* de produção dos produtos
+(``subtotal_pos_adicionais``), não o custo histórico no momento da venda — é uma
+estimativa gerencial, não um valor contábil.
+"""
+
 from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal
@@ -46,6 +57,7 @@ def intervalo_mes(referencia):
 
 
 def variacao_percentual(atual, anterior):
+    """Variação percentual entre dois períodos. ``None`` quando não há base de comparação."""
     atual = Decimal(atual or "0")
     anterior = Decimal(anterior or "0")
     if anterior == 0:
@@ -59,6 +71,7 @@ def compras_no_periodo(inicio, fim):
 
 
 def vendas_no_periodo(inicio, fim):
+    """Receita, custo estimado, lucro e margem das vendas não canceladas no período."""
     vendas = (
         Venda.objects.filter(data__gte=inicio, data__lt=fim)
         .exclude(status=StatusVenda.CANCELADA)
@@ -214,8 +227,9 @@ def alertas_estoque_table(linhas):
 
 
 def proximos_vencimentos(dias=7, limite=10):
+    """Lotes com saldo que vencem nos próximos ``dias``, ordenados do mais urgente."""
     from gestao.models import LoteIngrediente, LoteConsumivel, LoteReceita, LoteProduto
-    
+
     hoje = timezone.localdate()
     data_limite = hoje + timedelta(days=dias)
     
@@ -397,6 +411,7 @@ def serie_mensal_table(pontos):
 
 
 def dashboard_context():
+    """Contexto completo do painel: cards comparativos, série mensal, rankings e alertas."""
     hoje = timezone.localdate()
     inicio_atual, fim_atual = intervalo_mes(hoje)
     inicio_anterior, fim_anterior = intervalo_mes(adicionar_meses(inicio_atual, -1))

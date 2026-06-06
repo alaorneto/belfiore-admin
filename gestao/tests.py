@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from importlib import import_module
 import json
@@ -738,6 +738,21 @@ class AdminEndpointTests(GestaoBaseTestCase):
         self.assertNotContains(response, "Rendimento unidade")
         self.assertNotContains(response, "Custo por unidade de rendimento")
 
+    def test_lista_de_produtos_mostra_preco_de_venda_calculado(self):
+        # Regressão: a lista de produtos deve exibir o preço de venda calculado a partir
+        # dos custos dos componentes (e não R$ 0,00). O preço é renderizado pelo servidor;
+        # o produto-admin.js só deve recalcular dentro do formulário, nunca na changelist.
+        self.comprar_ingrediente(self.farinha, "1000", "1000.00", "2026-12-01")
+        self.comprar_consumivel(self.caixa, "10", "50.00", "2026-12-01")
+        self.criar_produto()  # Ravioli: 250 g de massa + 1 caixa, margem 50%
+
+        response = self.client.get(reverse("admin:gestao_produto_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        # custo componentes = 250 (massa) + 5 (caixa) = 255; com 50% de margem => 382,50
+        self.assertContains(response, 'data-produto-summary="preco_venda"')
+        self.assertContains(response, "382,50")
+
     def test_formulario_de_ingrediente_renderiza_id_das_apresentacoes_existentes(self):
         response = self.client.get(reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk]))
 
@@ -1071,7 +1086,14 @@ class AdminEndpointTests(GestaoBaseTestCase):
         self.assertTrue(all(valor is None for dataset in dados_grafico["datasets"] for valor in dataset["data"]))
 
     def test_dashboard_exibe_resumo_mensal_com_receita_e_lucro_mesmo_com_compras_maiores(self):
-        self.comprar_ingrediente(self.farinha, "1000", "1000.00", "2026-06-01", data=str(timezone.localdate()))
+        hoje = timezone.localdate()
+        self.comprar_ingrediente(
+            self.farinha,
+            "1000",
+            "1000.00",
+            str(hoje + timedelta(days=30)),
+            data=str(hoje),
+        )
         produto = Produto.objects.create(nome="Produto com venda pequena", preco_venda_manual=Decimal("10.00"))
         venda = Venda.objects.create(
             cliente=self.cliente,

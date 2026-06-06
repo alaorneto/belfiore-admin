@@ -2,6 +2,15 @@
     const utils = window.GestaoAdmin;
     const LINHA_SELECTORS = 'select[name$="-receita"], select[name$="-ingrediente"], select[name$="-consumivel"], select[name$="-profissional"]';
 
+    // Este script só faz sentido no formulário de cadastro/edição de produto, onde existem
+    // os grupos inline (#receitas-group, #ingredientes-group, ...) e o campo de margem.
+    // Na *lista* de produtos esses grupos não existem: sem este guarda, recalcularResumo()
+    // somaria zero e sobrescreveria os valores já calculados pelo servidor (preço aparecendo
+    // como R$ 0,00 na changelist). O campo de margem só existe no formulário, nunca na lista.
+    function ehFormularioDeProduto() {
+        return document.getElementById("id_margem_lucro_percentual") !== null;
+    }
+
     function closestSection(node) {
         let current = node;
         while (current && current.parentElement) {
@@ -227,6 +236,9 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+        if (!ehFormularioDeProduto()) {
+            return;
+        }
         moverResumoParaFinal();
         bindEventosDelegados();
         bindLinhas();

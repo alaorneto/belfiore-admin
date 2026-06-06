@@ -1,3 +1,33 @@
+"""Modelos de domínio da gestão da Belfiore (massas artesanais).
+
+Visão geral do fluxo de negócio modelado aqui:
+
+1. **Compras**: ingredientes e consumíveis são comprados em *apresentações*
+   comerciais (ex.: pacote de 1 kg, caixa com 100 unidades). Cada
+   :class:`CompraItem` gera um :class:`LoteIngrediente`/:class:`LoteConsumivel`
+   com quantidade convertida para a unidade de estoque, custo unitário e
+   validade. A compra mais recente define o ``preco_unitario_atual`` do item.
+2. **Receitas**: combinam ingredientes e outras receitas (e mão de obra) para
+   render uma quantidade (ex.: 500 g de massa). O custo é calculado a partir do
+   ``preco_unitario_atual`` dos ingredientes e do custo das receitas componentes.
+3. **Produtos**: somam receitas, ingredientes, consumíveis e trabalho, aplicam
+   adicionais percentuais e margem de lucro para chegar ao preço de venda.
+4. **Produção**: consome lotes (FEFO — primeiro a vencer, primeiro a sair) e
+   gera lotes de receita/produto.
+5. **Vendas**: reservam (debitam) lotes de produto quando ficam prontas/entregues
+   e estornam quando canceladas.
+
+Regras transversais importantes:
+
+* Todas as quantidades são convertidas para uma **unidade de estoque base** por
+  dimensão (massa→g, volume→ml, contagem→un) via :func:`converter_quantidade`.
+* Registros que já alimentaram o histórico (lotes consumidos, produções
+  processadas, vendas reservadas) ficam **imutáveis** para preservar a
+  consistência de saldo e custo — daí os diversos ``tem_uso_historico``.
+* Dinheiro e quantidades são sempre :class:`~decimal.Decimal` quantizados para
+  evitar erros de ponto flutuante.
+"""
+
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -10,6 +40,8 @@ from .utils.formatacao import formatar_data_br, formatar_lote
 
 
 class TimeStampedModel(models.Model):
+    """Base abstrata com data de criação e de última atualização automáticas."""
+
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
@@ -18,9 +50,54 @@ class TimeStampedModel(models.Model):
 
 
 class ValidatedSaveMixin:
+    """Garante que ``full_clean()`` (e portanto ``clean()``) rode em todo ``save``.
+
+    O admin do Django valida via formulários, mas criações feitas em código
+    (testes, importações, ações) passariam por cima das regras de negócio sem
+    este mixin. Use-o em qualquer modelo cujas invariantes estejam no ``clean()``.
+    """
+
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+
+class ComponenteComCustoMixin:
+    """Lógica comum aos itens que compõem receitas e produtos.
+
+    Um "componente" é um vínculo entre um pai (receita ou produto) e um item base
+    (ingrediente, consumível ou outra receita) com uma ``quantidade`` numa
+    ``unidade`` escolhida pelo usuário. Toda subclasse precisa declarar:
+
+    * ``item_relacionado``: nome do campo FK para o item base (ex.: ``"ingrediente"``).
+    * ``unidade_destino_attr``: atributo do item base que indica a unidade de
+      estoque desse item (``"unidade"`` para ingredientes/consumíveis,
+      ``"rendimento_unidade"`` para receitas).
+
+    A partir disso, centraliza a conversão para a unidade de estoque e o cálculo
+    de custo proporcional, evitando repetir essa regra em cada modelo de vínculo.
+    """
+
+    item_relacionado = None
+    unidade_destino_attr = None
+
+    @property
+    def _item_base(self):
+        return getattr(self, self.item_relacionado)
+
+    @property
+    def _unidade_destino(self):
+        return getattr(self._item_base, self.unidade_destino_attr)
+
+    @property
+    def quantidade_em_estoque(self):
+        """Quantidade do componente convertida para a unidade de estoque do item base."""
+        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self._unidade_destino)
+
+    @property
+    def custo(self):
+        """Custo do componente: preço/custo unitário do item base × quantidade em estoque."""
+        return self._item_base.custo_para_quantidade(self.quantidade_em_estoque)
 
 
 QUANTIDADE_ESTOQUE = Decimal("0.001")
@@ -28,10 +105,12 @@ CASAS_DECIMAIS_DINHEIRO = Decimal("0.000001")
 
 
 def quantizar_quantidade(valor):
+    """Arredonda quantidades de estoque para 3 casas decimais (precisão de grama/ml)."""
     return Decimal(valor or "0").quantize(QUANTIDADE_ESTOQUE, rounding=ROUND_HALF_UP)
 
 
 def quantizar_dinheiro(valor):
+    """Arredonda valores monetários para 6 casas (mantém centavos de custo unitário sem perda)."""
     return Decimal(valor or "0").quantize(CASAS_DECIMAIS_DINHEIRO, rounding=ROUND_HALF_UP)
 
 
@@ -66,6 +145,11 @@ FATORES_CONVERSAO = {
 
 
 def converter_quantidade(quantidade, unidade_origem, unidade_destino):
+    """Converte uma quantidade entre unidades da mesma dimensão (massa, volume ou contagem).
+
+    Ex.: ``converter_quantidade(1, "kg", "g") == 1000``. Unidades de dimensões
+    diferentes (ex.: kg e ml) não são conversíveis e levantam ``ValidationError``.
+    """
     quantidade = Decimal(quantidade or "0")
     if unidade_origem == unidade_destino:
         return quantidade
@@ -79,6 +163,12 @@ def converter_quantidade(quantidade, unidade_origem, unidade_destino):
 
 
 def unidade_base_para_unidades(unidades):
+    """Escolhe a unidade de estoque base para um item a partir das unidades de suas apresentações.
+
+    Todas as apresentações de um item precisam pertencer à mesma dimensão. A unidade
+    base é a menor da dimensão (g para massa, ml para volume, un para contagem), de
+    forma que o estoque seja sempre guardado na granularidade mais fina possível.
+    """
     fatores = [FATORES_CONVERSAO[unidade] for unidade in unidades if unidade]
     if not fatores:
         return UnidadeMedida.GRAMA
@@ -163,6 +253,13 @@ class CategoriaConsumivel(TimeStampedModel):
 
 
 class ItemPrecificavel(TimeStampedModel):
+    """Base para itens comprados e estocados (ingredientes e consumíveis).
+
+    Mantém a **unidade de estoque** (calculada automaticamente a partir das
+    apresentações) e o ``preco_unitario_atual``, que é o custo por unidade de
+    estoque vindo da compra mais recente — usado para precificar receitas e produtos.
+    """
+
     nome = models.CharField(max_length=150)
     unidade = models.CharField(
         "unidade de estoque",
@@ -198,6 +295,7 @@ class ItemPrecificavel(TimeStampedModel):
         ordering = ["nome"]
 
     def custo_para_quantidade(self, quantidade):
+        """Custo de ``quantidade`` unidades de estoque deste item pelo preço atual."""
         return (self.preco_unitario_atual or Decimal("0")) * (quantidade or Decimal("0"))
 
     def clean(self):
@@ -209,6 +307,11 @@ class ItemPrecificavel(TimeStampedModel):
         )
 
     def quantidade_estoque_para_compra(self, quantidade_comprada):
+        """Converte a quantidade de itens comerciais comprados em quantidade de estoque.
+
+        Ex.: comprar 2 pacotes de 1 kg de um item cuja unidade de estoque é g
+        resulta em 2 × 1000 = 2000 g de entrada no estoque.
+        """
         quantidade_por_item_em_estoque = converter_quantidade(
             self.quantidade_por_item,
             self.unidade_por_item,
@@ -233,6 +336,13 @@ class Ingrediente(ItemPrecificavel):
 
 
 class ApresentacaoItem(TimeStampedModel):
+    """Forma comercial em que um item é comprado (ex.: "pacote 1 kg", "caixa 100 un").
+
+    Uma vez usada numa compra, a apresentação fica **imutável** (e não pode ser
+    excluída): alterá-la mudaria retroativamente as quantidades e custos de lotes
+    já registrados. Nesse caso, cadastra-se uma nova apresentação.
+    """
+
     item_field_name = None
 
     nome = models.CharField(max_length=120)
@@ -299,6 +409,7 @@ class ApresentacaoItem(TimeStampedModel):
 
     @classmethod
     def atualizar_unidade_base_do_item(cls, item):
+        """Recalcula e persiste a unidade de estoque do item conforme suas apresentações."""
         unidades = list(item.apresentacoes.values_list("unidade", flat=True))
         unidade_base = unidade_base_para_unidades(unidades)
         if item.unidade != unidade_base:
@@ -373,6 +484,18 @@ class Compra(TimeStampedModel):
 
 
 class CompraItem(TimeStampedModel):
+    """Linha de uma compra: uma apresentação de ingrediente OU de consumível.
+
+    Ao salvar, dispara três efeitos de negócio (em transação):
+
+    1. Sincroniza o item base (ingrediente/consumível) a partir da apresentação.
+    2. Atualiza o ``preco_unitario_atual`` do item com base na compra mais recente.
+    3. Cria/atualiza o lote de estoque correspondente (com validade e custo).
+
+    Itens de ingrediente exigem data de validade; a validade nunca pode ser
+    anterior à data da compra.
+    """
+
     compra = models.ForeignKey(Compra, on_delete=models.CASCADE, related_name="itens")
     ingrediente_apresentacao = models.ForeignKey(
         ApresentacaoIngrediente,
@@ -475,18 +598,26 @@ class CompraItem(TimeStampedModel):
 
     @property
     def quantidade_estoque(self):
+        """Quantidade que esta compra adiciona ao estoque, na unidade de estoque do item."""
         if not self.apresentacao:
             return Decimal("0")
         return self.apresentacao.quantidade_estoque_para_compra(self.quantidade)
 
     @property
     def custo_unitario_estoque(self):
+        """Custo por unidade de estoque (preço total da linha ÷ quantidade de estoque)."""
         if not self.quantidade_estoque:
             return Decimal("0")
         return quantizar_dinheiro(self.total / self.quantidade_estoque)
 
     @classmethod
     def atualizar_preco_atual_do_item(cls, item):
+        """Recalcula ``preco_unitario_atual`` do item com base na compra mais recente.
+
+        Usado tanto ao salvar quanto ao excluir um item de compra, garantindo que o
+        custo de referência sempre reflita a última aquisição existente (ou zero se
+        não houver nenhuma).
+        """
         if not item:
             return
 
@@ -520,6 +651,14 @@ class CompraItem(TimeStampedModel):
 
 
 class Receita(ValidatedSaveMixin, TimeStampedModel):
+    """Fórmula que rende uma quantidade (``rendimento_quantidade`` na ``rendimento_unidade``).
+
+    O custo total soma ingredientes, receitas componentes e mão de obra; dividido
+    pelo rendimento, dá o custo por unidade de rendimento usado por quem consome a
+    receita. Depois que a receita é produzida/consumida (``tem_uso_historico``), seu
+    rendimento e composição ficam congelados — para mudar, cria-se uma nova versão.
+    """
+
     nome = models.CharField(max_length=150, unique=True)
     rendimento_quantidade = models.DecimalField(max_digits=12, decimal_places=3)
     rendimento_unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices)
@@ -544,6 +683,7 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
                 )
 
     def tem_uso_historico(self):
+        """True se a receita já foi produzida ou possui lotes — torna-a imutável."""
         if not self.pk:
             return False
         return self.producoes.exists() or self.lotes.exists()
@@ -566,14 +706,22 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
 
     @property
     def custo_por_unidade_rendimento(self):
+        """Custo total dividido pelo rendimento — preço de referência por unidade da receita."""
         if not self.rendimento_quantidade:
             return Decimal("0")
         return self.custo_total / self.rendimento_quantidade
 
     def custo_para_quantidade(self, quantidade):
+        """Custo de ``quantidade`` unidades de rendimento desta receita."""
         return self.custo_por_unidade_rendimento * (quantidade or Decimal("0"))
 
     def consumo_para_execucoes(self, execucoes):
+        """Insumos necessários para ``execucoes`` lotes da receita.
+
+        Retorna ``(receitas, ingredientes)`` como dicionários
+        ``{item: quantidade_em_estoque}``, agregando componentes repetidos. Base do
+        débito de estoque na produção de receita.
+        """
         execucoes = execucoes or Decimal("0")
         receitas = {}
         ingredientes = {}
@@ -605,7 +753,15 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
         return self.nome
 
 
-class ReceitaReceita(ValidatedSaveMixin, TimeStampedModel):
+class ReceitaReceita(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
+    """Uma receita usada como ingrediente de outra (ex.: um molho dentro de uma massa).
+
+    A ``unidade`` é sempre forçada para a unidade de rendimento da receita base.
+    """
+
+    item_relacionado = "receita_base"
+    unidade_destino_attr = "rendimento_unidade"
+
     receita = models.ForeignKey(Receita, on_delete=models.CASCADE, related_name="receitas_base")
     receita_base = models.ForeignKey(Receita, on_delete=models.PROTECT, related_name="receitas_derivadas")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
@@ -616,35 +772,28 @@ class ReceitaReceita(ValidatedSaveMixin, TimeStampedModel):
         verbose_name_plural = "receitas componentes"
         unique_together = ["receita", "receita_base"]
 
-    @property
-    def custo(self):
-        return self.receita_base.custo_para_quantidade(self.quantidade_em_estoque)
-
     def clean(self):
         super().clean()
+        # Receitas com histórico (já produzidas/consumidas) não podem ter composição alterada.
         if self.receita_id and self.receita.tem_uso_historico():
             raise ValidationError("Esta receita já possui vínculos históricos e seus componentes não podem ser alterados.")
         if self.receita_base_id:
             self.unidade = self.receita_base.rendimento_unidade
+        # Impede recursão direta (uma receita não pode ser componente de si mesma).
         if self.receita_id and self.receita_base_id and self.receita_id == self.receita_base_id:
             raise ValidationError({"receita_base": "A receita não pode usar ela mesma como componente."})
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
-        if self.receita_base_id:
-            converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.receita_base.rendimento_unidade)
-
-    @property
-    def quantidade_em_estoque(self):
-        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.receita_base.rendimento_unidade)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.receita_base} em {self.receita}"
 
 
-class ReceitaIngrediente(ValidatedSaveMixin, TimeStampedModel):
+class ReceitaIngrediente(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
+    """Ingrediente que entra numa receita, na quantidade da unidade de estoque do ingrediente."""
+
+    item_relacionado = "ingrediente"
+    unidade_destino_attr = "unidade"
+
     receita = models.ForeignKey(Receita, on_delete=models.CASCADE, related_name="ingredientes")
     ingrediente = models.ForeignKey(Ingrediente, on_delete=models.PROTECT, related_name="receitas")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
@@ -662,20 +811,6 @@ class ReceitaIngrediente(ValidatedSaveMixin, TimeStampedModel):
         if self.ingrediente_id:
             self.unidade = self.ingrediente.unidade
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
-        if self.ingrediente_id:
-            converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.ingrediente.unidade)
-
-    @property
-    def custo(self):
-        return self.ingrediente.custo_para_quantidade(self.quantidade_em_estoque)
-
-    @property
-    def quantidade_em_estoque(self):
-        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.ingrediente.unidade)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.ingrediente} em {self.receita}"
@@ -732,6 +867,17 @@ class TipoAdicionalProduto(TimeStampedModel):
 
 
 class Produto(ValidatedSaveMixin, TimeStampedModel):
+    """Item final vendável, montado a partir de receitas, ingredientes, consumíveis e trabalho.
+
+    Cadeia de formação do preço (ver as ``@property`` abaixo):
+
+    ``custo_componentes`` (receitas + ingredientes + consumíveis) ``+ custo_trabalho``
+    ``= subtotal_pre_adicionais``; somando os adicionais percentuais chega-se ao
+    ``subtotal_pos_adicionais``; aplicando a ``margem_lucro_percentual`` obtém-se o
+    ``preco_sugerido``. O ``preco_venda`` é o sugerido, a menos que haja um
+    ``preco_venda_manual``. Produtos com histórico ficam imutáveis (criar nova versão).
+    """
+
     nome = models.CharField(max_length=150, unique=True)
     descricao = models.TextField(blank=True)
     modo_preparo = models.TextField("modo de preparo", blank=True)
@@ -790,6 +936,7 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
 
     @property
     def preco_venda(self):
+        """Preço efetivo de venda: o manual, se informado; senão o sugerido."""
         return self.preco_venda_manual if self.preco_venda_manual is not None else self.preco_sugerido
 
     def clean(self):
@@ -806,6 +953,7 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
                 )
 
     def tem_uso_historico(self):
+        """True se o produto já foi produzido, estocado ou vendido — torna-o imutável."""
         if not self.pk:
             return False
         return self.producoes.exists() or self.lotes.exists() or self.itens_venda.exists()
@@ -814,6 +962,11 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
         return self.nome
 
     def consumo_para_quantidade(self, quantidade):
+        """Insumos para produzir ``quantidade`` unidades do produto.
+
+        Retorna ``(receitas, ingredientes, consumiveis)`` como dicionários
+        ``{item: quantidade_em_estoque}``. Base do débito de estoque na produção.
+        """
         quantidade = quantidade or Decimal("0")
         receitas = {}
         ingredientes = {}
@@ -843,7 +996,12 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
         return receitas, ingredientes, consumiveis
 
 
-class ProdutoReceita(ValidatedSaveMixin, TimeStampedModel):
+class ProdutoReceita(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
+    """Receita que compõe um produto (ex.: 250 g de massa por unidade do produto)."""
+
+    item_relacionado = "receita"
+    unidade_destino_attr = "rendimento_unidade"
+
     produto = models.ForeignKey(Produto, on_delete=models.CASCADE, related_name="receitas")
     receita = models.ForeignKey(Receita, on_delete=models.PROTECT, related_name="produtos")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
@@ -854,10 +1012,6 @@ class ProdutoReceita(ValidatedSaveMixin, TimeStampedModel):
         verbose_name_plural = "receitas do produto"
         unique_together = ["produto", "receita"]
 
-    @property
-    def custo(self):
-        return self.receita.custo_para_quantidade(self.quantidade_em_estoque)
-
     def clean(self):
         super().clean()
         if self.produto_id and self.produto.tem_uso_historico():
@@ -865,21 +1019,17 @@ class ProdutoReceita(ValidatedSaveMixin, TimeStampedModel):
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.receita_id:
             self.unidade = self.receita.rendimento_unidade
-            converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.receita.rendimento_unidade)
-
-    @property
-    def quantidade_em_estoque(self):
-        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.receita.rendimento_unidade)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.receita} em {self.produto}"
 
 
-class ProdutoIngrediente(ValidatedSaveMixin, TimeStampedModel):
+class ProdutoIngrediente(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
+    """Ingrediente avulso adicionado diretamente ao produto (fora das receitas)."""
+
+    item_relacionado = "ingrediente"
+    unidade_destino_attr = "unidade"
+
     produto = models.ForeignKey(Produto, on_delete=models.CASCADE, related_name="ingredientes")
     ingrediente = models.ForeignKey(Ingrediente, on_delete=models.PROTECT, related_name="produtos")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
@@ -890,10 +1040,6 @@ class ProdutoIngrediente(ValidatedSaveMixin, TimeStampedModel):
         verbose_name_plural = "ingredientes adicionais do produto"
         unique_together = ["produto", "ingrediente"]
 
-    @property
-    def custo(self):
-        return self.ingrediente.custo_para_quantidade(self.quantidade_em_estoque)
-
     def clean(self):
         super().clean()
         if self.produto_id and self.produto.tem_uso_historico():
@@ -901,21 +1047,17 @@ class ProdutoIngrediente(ValidatedSaveMixin, TimeStampedModel):
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.ingrediente_id:
             self.unidade = self.ingrediente.unidade
-            converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.ingrediente.unidade)
-
-    @property
-    def quantidade_em_estoque(self):
-        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.ingrediente.unidade)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.ingrediente} em {self.produto}"
 
 
-class ProdutoConsumivel(ValidatedSaveMixin, TimeStampedModel):
+class ProdutoConsumivel(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
+    """Consumível (embalagem, etiqueta, etc.) usado por unidade do produto."""
+
+    item_relacionado = "consumivel"
+    unidade_destino_attr = "unidade"
+
     produto = models.ForeignKey(Produto, on_delete=models.CASCADE, related_name="consumiveis")
     consumivel = models.ForeignKey(Consumivel, on_delete=models.PROTECT, related_name="produtos")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
@@ -926,10 +1068,6 @@ class ProdutoConsumivel(ValidatedSaveMixin, TimeStampedModel):
         verbose_name_plural = "consumíveis do produto"
         unique_together = ["produto", "consumivel"]
 
-    @property
-    def custo(self):
-        return self.consumivel.custo_para_quantidade(self.quantidade_em_estoque)
-
     def clean(self):
         super().clean()
         if self.produto_id and self.produto.tem_uso_historico():
@@ -937,15 +1075,6 @@ class ProdutoConsumivel(ValidatedSaveMixin, TimeStampedModel):
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.consumivel_id:
             self.unidade = self.consumivel.unidade
-            converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.consumivel.unidade)
-
-    @property
-    def quantidade_em_estoque(self):
-        return converter_quantidade(self.quantidade or Decimal("0"), self.unidade, self.consumivel.unidade)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.consumivel} em {self.produto}"
@@ -999,6 +1128,12 @@ class ProdutoAdicionalPercentual(ValidatedSaveMixin, TimeStampedModel):
 
 
 class LoteEstoqueModel(TimeStampedModel):
+    """Base para lotes de estoque (ingrediente, consumível, receita, produto).
+
+    Cada lote tem quantidade inicial, saldo disponível, validade e custo unitário.
+    A disponibilidade nunca pode exceder a inicial nem ficar negativa.
+    """
+
     quantidade_inicial = models.DecimalField(max_digits=12, decimal_places=3)
     quantidade_disponivel = models.DecimalField(max_digits=12, decimal_places=3)
     data_validade = models.DateField("data de validade")
@@ -1010,6 +1145,7 @@ class LoteEstoqueModel(TimeStampedModel):
 
     @property
     def esta_vencido(self):
+        """True se a validade já passou (comparada com a data local de hoje)."""
         return self.data_validade < timezone.localdate()
 
     def clean(self):
@@ -1029,6 +1165,12 @@ class LoteEstoqueModel(TimeStampedModel):
 
 
 def atualizar_lote_por_item_compra(modelo_lote, compra_item, item_field_name, data_validade):
+    """Cria ou sincroniza o lote vinculado a um item de compra.
+
+    Em edição, ajusta o saldo pelo delta entre a nova e a antiga quantidade inicial,
+    recusando a alteração se isso deixaria o saldo negativo (parte do lote já foi
+    consumida). Mantém custo, validade e identificador alinhados ao item de compra.
+    """
     lote = modelo_lote.objects.filter(compra_item=compra_item).first()
     quantidade_estoque = compra_item.quantidade_estoque
     item = getattr(compra_item, item_field_name)
@@ -1108,6 +1250,13 @@ class LoteConsumivel(LoteEstoqueModel):
 
 
 def debitar_lotes(queryset, quantidade, data_referencia, erro_insuficiente):
+    """Debita ``quantidade`` dos lotes seguindo FEFO (primeiro a vencer, primeiro a sair).
+
+    Considera apenas lotes com saldo positivo e ainda válidos em ``data_referencia``.
+    Retorna a lista de ``(lote, quantidade_usada)`` efetivamente debitada. Se o saldo
+    total não cobrir a quantidade, levanta ``ValidationError`` (sem persistir débito
+    parcial — a operação roda dentro de transação no chamador).
+    """
     restante = quantizar_quantidade(quantidade)
     lotes_usados = []
     lotes = queryset.filter(
@@ -1132,6 +1281,7 @@ def debitar_lotes(queryset, quantidade, data_referencia, erro_insuficiente):
 
 
 def validar_lotes_suficientes(queryset, quantidade, data_referencia, erro_insuficiente):
+    """Verifica (sem debitar) se há saldo válido suficiente; senão levanta ``ValidationError``."""
     quantidade = quantizar_quantidade(quantidade)
     disponivel = sum(
         (
@@ -1148,6 +1298,7 @@ def validar_lotes_suficientes(queryset, quantidade, data_referencia, erro_insufi
 
 
 def criar_consumos_de_lotes(producao, itens, data_referencia, modelo_consumo, mensagem_estoque_insuficiente):
+    """Debita lotes (FEFO) para cada item e registra os consumos vinculados à produção."""
     for item, quantidade in itens.items():
         lotes = debitar_lotes(
             item.lotes,
@@ -1164,6 +1315,14 @@ def criar_consumos_de_lotes(producao, itens, data_referencia, modelo_consumo, me
 
 
 class ProducaoReceita(TimeStampedModel):
+    """Registro de produção de uma receita: consome insumos e gera um lote de receita.
+
+    Ao salvar pela primeira vez (``estoque_processado=False``), valida e debita os
+    lotes de ingredientes/receitas consumidos e cria o :class:`LoteReceita` resultante,
+    marcando ``estoque_processado``. Depois de processada, receita/quantidade/datas
+    não podem mais ser alteradas.
+    """
+
     receita = models.ForeignKey(Receita, on_delete=models.PROTECT, related_name="producoes")
     quantidade = models.DecimalField("quantidade de receitas", max_digits=12, decimal_places=3)
     data_producao = models.DateField("data de produção", default=timezone.localdate)
@@ -1312,6 +1471,13 @@ class LoteReceita(LoteEstoqueModel):
 
 
 class ProducaoProduto(TimeStampedModel):
+    """Registro de produção de um produto: consome insumos e gera um lote de produto.
+
+    Mesma mecânica de :class:`ProducaoReceita`, porém consome receitas, ingredientes
+    e consumíveis, e gera um :class:`LoteProduto` (custo unitário = custo de produção
+    do produto). Imutável após processada.
+    """
+
     produto = models.ForeignKey(Produto, on_delete=models.PROTECT, related_name="producoes")
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
     data_producao = models.DateField("data de produção", default=timezone.localdate)
@@ -1459,6 +1625,13 @@ class LoteProduto(LoteEstoqueModel):
 
 
 class PerdaEstoque(TimeStampedModel):
+    """Baixa manual de saldo de um único lote (quebra, vencimento, etc.).
+
+    Exatamente um dos quatro tipos de lote deve ser informado. Ao processar (uma vez),
+    debita o saldo do lote; depois de processada não pode ter lote nem quantidade
+    alterados.
+    """
+
     lote_ingrediente = models.ForeignKey(
         LoteIngrediente,
         null=True,
@@ -1555,6 +1728,19 @@ class Cliente(TimeStampedModel):
 
 
 class Venda(TimeStampedModel):
+    """Pedido de venda a um cliente, com itens de produto, desconto e status.
+
+    Regras de estoque por status:
+
+    * Ao ficar **pronta para entrega** ou **entregue** (com itens), reserva (debita)
+      lotes de produto via FEFO — uma única vez (``estoque_reservado``).
+    * Ao ser **cancelada**, estorna (devolve) o estoque reservado.
+
+    Transições proibidas: sair de *cancelada*; e de *entregue* só para *entregue* ou
+    *cancelada*. Vendas que já movimentaram estoque ficam imutáveis (use as ações de
+    entregar/cancelar).
+    """
+
     cliente = models.ForeignKey(Cliente, on_delete=models.PROTECT, related_name="vendas")
     data = models.DateField("data da venda", default=timezone.localdate)
     data_entrega = models.DateField("data de entrega", null=True, blank=True)
@@ -1612,6 +1798,7 @@ class Venda(TimeStampedModel):
                 self.reservar_estoque_produtos()
 
     def reservar_estoque_produtos(self):
+        """Debita os lotes de produto para cada item da venda (idempotente via flag)."""
         if self.estoque_reservado:
             return
         if not self.itens.exists():
@@ -1635,6 +1822,7 @@ class Venda(TimeStampedModel):
         Venda.objects.filter(pk=self.pk).update(estoque_reservado=True)
 
     def estornar_estoque_produtos(self):
+        """Devolve aos lotes a quantidade reservada pela venda e remove as reservas."""
         reservas = ReservaVendaProduto.objects.filter(venda_item__venda=self).select_related("lote")
         for reserva in reservas:
             lote = reserva.lote
@@ -1676,6 +1864,9 @@ class VendaItem(TimeStampedModel):
         verbose_name_plural = "itens de venda"
 
     def save(self, *args, **kwargs):
+        # O preço unitário é sempre fixado a partir do preço de venda atual do produto
+        # no momento em que o item é salvo (o campo não é editável no admin). Como vendas
+        # ficam imutáveis após reservar estoque, isso "congela" o preço na confirmação.
         if self.produto_id:
             self.preco_unitario = quantizar_dinheiro(self.produto.preco_venda)
         self.full_clean()
@@ -1705,5 +1896,3 @@ class ReservaVendaProduto(TimeStampedModel):
 
     def __str__(self):
         return f"{self.venda_item.venda} - {self.lote} - {self.quantidade}"
-
-# Create your models here.

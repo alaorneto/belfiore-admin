@@ -1,3 +1,10 @@
+"""Consultas de estoque para o painel e a tela de detalhe de cada item.
+
+Reúne, para ingredientes, consumíveis, receitas e produtos, o saldo atual (soma dos
+lotes disponíveis) e o extrato de movimentos (entradas por compra/produção e saídas
+por produção/venda/perda), sempre formatados na unidade correta de cada tipo.
+"""
+
 from decimal import Decimal
 
 from django.http import Http404
@@ -52,6 +59,7 @@ def lotes_disponiveis(item):
 
 
 def total_lotes(item):
+    """Saldo total disponível de um item: soma do disponível de todos os seus lotes."""
     return sum((lote.quantidade_disponivel for lote in lotes_disponiveis(item)), Decimal("0"))
 
 
@@ -231,6 +239,12 @@ def movimentos_produto(item):
 
 
 def movimentos_estoque(tipo, item):
+    """Extrato de movimentos do item, ordenado do mais recente ao mais antigo.
+
+    Calcula o saldo corrente (running balance) andando de trás para frente: parte do
+    saldo atual e, a cada movimento, desfaz a entrada e refaz a saída para obter o
+    saldo após aquele movimento.
+    """
     por_tipo = {
         "ingrediente": movimentos_ingrediente,
         "consumivel": movimentos_consumivel,
@@ -278,6 +292,7 @@ def lote_estoque(lote, unidade):
 
 
 def detalhe_estoque(tipo, pk):
+    """Monta o contexto da tela de detalhe de estoque de um item (lotes + movimentos + total)."""
     if tipo not in TIPOS_ESTOQUE:
         raise Http404("Tipo de estoque inexistente.")
 

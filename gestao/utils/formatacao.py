@@ -1,3 +1,10 @@
+"""Funções de formatação para exibição em pt-BR (dinheiro, quantidades, datas, documentos).
+
+Centraliza a conversão de ``Decimal`` para texto com separadores brasileiros, a
+escolha de unidade de exibição (ex.: mostrar kg quando a quantidade em g passa de
+1000) e os fragmentos de HTML usados nas listas e telas do admin.
+"""
+
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.utils.html import format_html
@@ -119,6 +126,7 @@ def sigla_unidade(unidade):
 
 
 def unidade_para_exibicao(valor, unidade):
+    """Promove a unidade para a superior quando o valor a justifica (ex.: g→kg a partir de 1000 g)."""
     valor_decimal = decimalizar(valor)
     unidade_texto = str(unidade or "")
     unidade_superior = UNIDADE_SUPERIOR.get(unidade_texto)

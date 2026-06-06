@@ -1,3 +1,17 @@
+"""Configuração do Django Admin (tema Unfold) para a gestão da Belfiore.
+
+Além do CRUD, concentra as regras de *apresentação* e de *proteção do histórico*:
+
+* Registros que já movimentaram estoque/custo (ver os ``*_tem_uso_historico``) têm
+  campos tornados somente-leitura e exclusão bloqueada com mensagem amigável.
+* Diversas colunas são formatadas em HTML (dinheiro, quantidade com unidade) e
+  algumas embutem ganchos ``data-*`` usados pelos scripts de cálculo ao vivo nos
+  formulários de receita, produto e venda.
+
+A lógica de negócio em si vive em ``models.py`` e ``services/``; aqui ficam só a
+orquestração do admin e a formatação.
+"""
+
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django import forms
@@ -107,6 +121,7 @@ def dinheiro(valor):
 
 
 def unidade_lote(lote):
+    """Unidade de exibição de um lote conforme o tipo do item que ele guarda."""
     if getattr(lote, "ingrediente_id", None):
         return lote.ingrediente.unidade
     if getattr(lote, "consumivel_id", None):
@@ -137,6 +152,7 @@ def estoque_lote_formatado(lote):
 
 
 def decimal_parametro(valor):
+    """Converte um parâmetro textual em pt-BR (ex.: "1.234,56") para ``Decimal``."""
     if valor in (None, ""):
         return Decimal("0")
     texto = str(valor).strip().replace(".", "").replace(",", ".")
@@ -179,6 +195,13 @@ class LocalizedAdminFieldsMixin:
 
 
 class ModelAdmin(LocalizedAdminFieldsMixin, UnfoldModelAdmin):
+    """Admin base do projeto: localização pt-BR e exclusão protegida com aviso amigável.
+
+    Em vez de mostrar o erro cru de integridade, intercepta exclusões bloqueadas
+    (objetos protegidos por FK ``PROTECT`` ou histórico) e exibe uma mensagem
+    explicando por que o registro não pode ser removido, preservando o histórico.
+    """
+
     delete_confirmation_template = "admin/gestao/delete_confirmation.html"
     delete_selected_confirmation_template = "admin/gestao/delete_selected_confirmation.html"
     change_form_before_template = "admin/gestao/includes/change_form_alert.html"
@@ -307,6 +330,12 @@ def aviso_informativo_html(titulo, texto, link_texto=None, link_url=None):
 
 
 class InlineBloqueiaSePaiUsado:
+    """Mixin de inline que desabilita adicionar/alterar/excluir quando o pai está protegido.
+
+    Subclasses definem ``pai_bloqueado(obj)`` (ex.: receita/produto/compra/venda com
+    uso histórico) para congelar os componentes daquele registro.
+    """
+
     def pai_bloqueado(self, obj):
         return False
 
@@ -618,7 +647,32 @@ class CompraItemAdminForm(forms.ModelForm):
         return cleaned_data
 
 
-class CompraItemInline(CompraInlineBloqueada, TabularInline):
+class CompraItemDisplayMixin:
+    """Colunas formatadas compartilhadas entre o inline e o admin de itens de compra."""
+
+    @admin.display(description="Total")
+    def total(self, obj):
+        return dinheiro_html(obj.total)
+
+    @admin.display(description="Entrada no estoque")
+    def quantidade_estoque(self, obj):
+        if not obj or not obj.item:
+            return "-"
+        return quantidade_html(obj.quantidade_estoque, obj.item.unidade)
+
+    @admin.display(description="Lote", ordering="identificador_lote")
+    def identificador_lote_formatado(self, obj):
+        lote = getattr(obj, "lote_ingrediente", None) or getattr(obj, "lote_consumivel", None)
+        if lote:
+            return formatar_lote(lote)
+        return formatar_codigo_lote(obj.identificador_lote, obj.pk)
+
+    @admin.display(description="Preço unitário", ordering="preco_unitario")
+    def preco_unitario_formatado(self, obj):
+        return dinheiro_html(obj.preco_unitario)
+
+
+class CompraItemInline(CompraItemDisplayMixin, CompraInlineBloqueada, TabularInline):
     model = CompraItem
     form = CompraItemAdminForm
     readonly_fields = ["total", "quantidade_estoque"]
@@ -656,30 +710,9 @@ class CompraItemInline(CompraInlineBloqueada, TabularInline):
             return self.readonly_display_fields
         return super().get_readonly_fields(request, obj)
 
-    @admin.display(description="Total")
-    def total(self, obj):
-        return dinheiro_html(obj.total)
-
-    @admin.display(description="Entrada no estoque")
-    def quantidade_estoque(self, obj):
-        if not obj or not obj.item:
-            return "-"
-        return quantidade_html(obj.quantidade_estoque, obj.item.unidade)
-
     @admin.display(description="Quantidade comprada", ordering="quantidade")
     def quantidade_formatada(self, obj):
         return numero_html(obj.quantidade)
-
-    @admin.display(description="Preço unitário", ordering="preco_unitario")
-    def preco_unitario_formatado(self, obj):
-        return dinheiro_html(obj.preco_unitario)
-
-    @admin.display(description="Lote", ordering="identificador_lote")
-    def identificador_lote_formatado(self, obj):
-        lote = getattr(obj, "lote_ingrediente", None) or getattr(obj, "lote_consumivel", None)
-        if lote:
-            return formatar_lote(lote)
-        return formatar_codigo_lote(obj.identificador_lote, obj.pk)
 
 
 @admin.register(Compra)
@@ -721,7 +754,7 @@ class CompraAdmin(ModelAdmin):
 
 
 @admin.register(CompraItem)
-class CompraItemAdmin(ModelAdmin):
+class CompraItemAdmin(CompraItemDisplayMixin, ModelAdmin):
     form = CompraItemAdminForm
     list_display = [
         "compra",
@@ -756,30 +789,9 @@ class CompraItemAdmin(ModelAdmin):
     ]
     readonly_fields = ["quantidade_estoque", "total"]
 
-    @admin.display(description="Total")
-    def total(self, obj):
-        return dinheiro_html(obj.total)
-
-    @admin.display(description="Entrada no estoque")
-    def quantidade_estoque(self, obj):
-        if not obj or not obj.item:
-            return "-"
-        return quantidade_html(obj.quantidade_estoque, obj.item.unidade)
-
     @admin.display(description="Quantidade", ordering="quantidade")
     def quantidade_formatada(self, obj):
         return numero_html(obj.quantidade)
-
-    @admin.display(description="Lote", ordering="identificador_lote")
-    def identificador_lote_formatado(self, obj):
-        lote = getattr(obj, "lote_ingrediente", None) or getattr(obj, "lote_consumivel", None)
-        if lote:
-            return formatar_lote(lote)
-        return formatar_codigo_lote(obj.identificador_lote, obj.pk)
-
-    @admin.display(description="Preço unitário", ordering="preco_unitario")
-    def preco_unitario_formatado(self, obj):
-        return dinheiro_html(obj.preco_unitario)
 
 
 @admin.register(Fornecedor)
@@ -1046,8 +1058,29 @@ class ReceitaAdmin(ModelAdmin):
         return dinheiro_html(obj.custo_por_unidade_rendimento)
 
 
+class LoteAdminBase(ModelAdmin):
+    """Base para os admins de lotes de estoque.
+
+    Centraliza a formatação de quantidades (na unidade correta de cada tipo de lote,
+    via :func:`unidade_lote`) e do identificador do lote, evitando repetir esses
+    métodos em cada admin de lote.
+    """
+
+    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
+    def quantidade_inicial_formatada(self, obj):
+        return quantidade_html(obj.quantidade_inicial, unidade_lote(obj))
+
+    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
+    def quantidade_disponivel_formatada(self, obj):
+        return quantidade_html(obj.quantidade_disponivel, unidade_lote(obj))
+
+    @admin.display(description="Lote")
+    def lote_formatado(self, obj):
+        return formatar_lote(obj)
+
+
 @admin.register(LoteIngrediente)
-class LoteIngredienteAdmin(ModelAdmin):
+class LoteIngredienteAdmin(LoteAdminBase):
     list_display = [
         "ingrediente",
         "lote_formatado",
@@ -1061,21 +1094,14 @@ class LoteIngredienteAdmin(ModelAdmin):
     autocomplete_fields = ["ingrediente", "compra_item"]
     readonly_fields = ["compra_item"]
 
-    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
-    def quantidade_inicial_formatada(self, obj):
-        return quantidade_html(obj.quantidade_inicial, obj.ingrediente.unidade)
-
-    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
-    def quantidade_disponivel_formatada(self, obj):
-        return quantidade_html(obj.quantidade_disponivel, obj.ingrediente.unidade)
-
+    # Sobrescrito apenas para permitir ordenar a coluna pelo identificador do lote.
     @admin.display(description="Lote", ordering="identificador_lote")
     def lote_formatado(self, obj):
         return formatar_lote(obj)
 
 
 @admin.register(LoteConsumivel)
-class LoteConsumivelAdmin(ModelAdmin):
+class LoteConsumivelAdmin(LoteAdminBase):
     list_display = [
         "consumivel",
         "lote_formatado",
@@ -1089,21 +1115,14 @@ class LoteConsumivelAdmin(ModelAdmin):
     autocomplete_fields = ["consumivel", "compra_item"]
     readonly_fields = ["compra_item"]
 
-    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
-    def quantidade_inicial_formatada(self, obj):
-        return quantidade_html(obj.quantidade_inicial, obj.consumivel.unidade)
-
-    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
-    def quantidade_disponivel_formatada(self, obj):
-        return quantidade_html(obj.quantidade_disponivel, obj.consumivel.unidade)
-
+    # Sobrescrito apenas para permitir ordenar a coluna pelo identificador do lote.
     @admin.display(description="Lote", ordering="identificador_lote")
     def lote_formatado(self, obj):
         return formatar_lote(obj)
 
 
 @admin.register(LoteReceita)
-class LoteReceitaAdmin(ModelAdmin):
+class LoteReceitaAdmin(LoteAdminBase):
     list_display = [
         "receita",
         "lote_formatado",
@@ -1144,18 +1163,6 @@ class LoteReceitaAdmin(ModelAdmin):
     @admin.display(description="Custo unitário")
     def custo_unitario_formatado(self, obj):
         return dinheiro_html(obj.custo_unitario) if obj and obj.pk else "-"
-
-    @admin.display(description="Lote")
-    def lote_formatado(self, obj):
-        return formatar_lote(obj)
-
-    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
-    def quantidade_inicial_formatada(self, obj):
-        return quantidade_html(obj.quantidade_inicial, obj.receita.rendimento_unidade)
-
-    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
-    def quantidade_disponivel_formatada(self, obj):
-        return quantidade_html(obj.quantidade_disponivel, obj.receita.rendimento_unidade)
 
 
 @admin.register(Profissional)
@@ -1399,54 +1406,44 @@ class ProdutoAdmin(ModelAdmin):
         messages.success(request, "Um novo produto foi criado a partir da versão bloqueada.")
         return HttpResponseRedirect(reverse("admin:gestao_produto_change", args=[copia.pk]))
 
+    def _resumo_custo(self, obj, chave):
+        """Renderiza um valor da cadeia de custo/preço do produto.
+
+        O ``<span data-produto-summary="chave">`` é o gancho usado pelo produto-admin.js
+        para atualizar o valor em tempo real *dentro do formulário* enquanto o usuário
+        edita os componentes. Na lista de produtos não há inlines, então o JS não
+        recalcula (ver guarda em produto-admin.js) e o valor do servidor permanece.
+        """
+        valor = getattr(obj, chave) if obj else Decimal("0")
+        return format_html('<span data-produto-summary="{}">{}</span>', chave, dinheiro_html(valor))
+
     @admin.display(description="Custo componentes")
     def custo_componentes_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="custo_componentes">{}</span>',
-            dinheiro_html(obj.custo_componentes) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "custo_componentes")
 
     @admin.display(description="Custo trabalho")
     def custo_trabalho_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="custo_trabalho">{}</span>',
-            dinheiro_html(obj.custo_trabalho) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "custo_trabalho")
 
     @admin.display(description="Custo de produção do produto")
     def subtotal_pre_adicionais_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="subtotal_pre_adicionais">{}</span>',
-            dinheiro_html(obj.subtotal_pre_adicionais) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "subtotal_pre_adicionais")
 
     @admin.display(description="Total adicionais")
     def total_adicionais_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="total_adicionais">{}</span>',
-            dinheiro_html(obj.total_adicionais) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "total_adicionais")
 
     @admin.display(description="Total após adicionais")
     def subtotal_pos_adicionais_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="subtotal_pos_adicionais">{}</span>',
-            dinheiro_html(obj.subtotal_pos_adicionais) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "subtotal_pos_adicionais")
 
     @admin.display(description="Preço sugerido")
     def preco_sugerido_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="preco_sugerido">{}</span>',
-            dinheiro_html(obj.preco_sugerido) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "preco_sugerido")
 
     @admin.display(description="Preço de venda")
     def preco_venda_formatado(self, obj):
-        return format_html(
-            '<span data-produto-summary="preco_venda">{}</span>',
-            dinheiro_html(obj.preco_venda) if obj else dinheiro_html(Decimal("0")),
-        )
+        return self._resumo_custo(obj, "preco_venda")
 
     @admin.display(description="Margem de lucro", ordering="margem_lucro_percentual")
     def margem_lucro_formatada(self, obj):
@@ -1549,7 +1546,7 @@ class ProducaoProdutoAdmin(ModelAdmin):
 
 
 @admin.register(LoteProduto)
-class LoteProdutoAdmin(ModelAdmin):
+class LoteProdutoAdmin(LoteAdminBase):
     list_display = [
         "produto",
         "lote_formatado",
@@ -1562,18 +1559,6 @@ class LoteProdutoAdmin(ModelAdmin):
     search_fields = ["produto__nome"]
     autocomplete_fields = ["produto", "producao"]
     readonly_fields = ["producao", "lote_formatado"]
-
-    @admin.display(description="Lote")
-    def lote_formatado(self, obj):
-        return formatar_lote(obj)
-
-    @admin.display(description="Quantidade inicial", ordering="quantidade_inicial")
-    def quantidade_inicial_formatada(self, obj):
-        return quantidade_html(obj.quantidade_inicial, "un")
-
-    @admin.display(description="Quantidade disponível", ordering="quantidade_disponivel")
-    def quantidade_disponivel_formatada(self, obj):
-        return quantidade_html(obj.quantidade_disponivel, "un")
 
 
 @admin.register(PerdaEstoque)
@@ -1660,7 +1645,29 @@ class ClienteAdmin(ModelAdmin):
         return formatar_cpf(obj.cpf)
 
 
-class VendaItemInline(VendaInlineBloqueada, TabularInline):
+class VendaItemDisplayMixin:
+    """Colunas de preço/total dos itens de venda, com ganchos para o venda-admin.js.
+
+    Os atributos ``data-venda-item-*`` permitem que o JS recalcule preço e total ao
+    trocar o produto ou a quantidade no formulário, antes de salvar.
+    """
+
+    def _preco_unitario_display(self, obj):
+        valor = obj.preco_unitario if obj and obj.pk else Decimal("0")
+        return format_html(
+            '<span data-venda-item-preco-display data-venda-item-preco="{}">{}</span>',
+            valor,
+            dinheiro_html(valor) if obj and obj.pk else "-",
+        )
+
+    def _total_display(self, obj):
+        return format_html(
+            '<span data-venda-item-total-display>{}</span>',
+            dinheiro_html(obj.total) if obj and obj.pk else "-",
+        )
+
+
+class VendaItemInline(VendaItemDisplayMixin, VendaInlineBloqueada, TabularInline):
     model = VendaItem
     autocomplete_fields = ["produto"]
     readonly_fields = ["preco_unitario_formatado", "total"]
@@ -1671,23 +1678,15 @@ class VendaItemInline(VendaInlineBloqueada, TabularInline):
 
     @admin.display(description="Preço unitário")
     def preco_unitario_formatado(self, obj):
-        valor = obj.preco_unitario if obj and obj.pk else Decimal("0")
-        return format_html(
-            '<span data-venda-item-preco-display data-venda-item-preco="{}">{}</span>',
-            valor,
-            dinheiro_html(valor) if obj and obj.pk else "-",
-        )
+        return self._preco_unitario_display(obj)
 
     @admin.display(description="Total")
     def total(self, obj):
-        return format_html(
-            '<span data-venda-item-total-display>{}</span>',
-            dinheiro_html(obj.total) if obj and obj.pk else "-",
-        )
+        return self._total_display(obj)
 
 
 @admin.register(VendaItem)
-class VendaItemAdmin(ModelAdmin):
+class VendaItemAdmin(VendaItemDisplayMixin, ModelAdmin):
     list_display = ["venda", "produto", "quantidade_formatada", "preco_unitario_formatado", "total_formatado"]
     search_fields = ["venda__cliente__nome", "produto__nome"]
     autocomplete_fields = ["venda", "produto"]
@@ -1703,19 +1702,11 @@ class VendaItemAdmin(ModelAdmin):
 
     @admin.display(description="Preço unitário", ordering="preco_unitario")
     def preco_unitario_formatado(self, obj):
-        valor = obj.preco_unitario if obj and obj.pk else Decimal("0")
-        return format_html(
-            '<span data-venda-item-preco-display data-venda-item-preco="{}">{}</span>',
-            valor,
-            dinheiro_html(valor) if obj and obj.pk else "-",
-        )
+        return self._preco_unitario_display(obj)
 
     @admin.display(description="Total")
     def total_formatado(self, obj):
-        return format_html(
-            '<span data-venda-item-total-display>{}</span>',
-            dinheiro_html(obj.total) if obj and obj.pk else "-",
-        )
+        return self._total_display(obj)
 
 
 @admin.register(Venda)
