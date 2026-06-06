@@ -146,6 +146,19 @@ def formatar_quantidade(valor, unidade=None, converter_unidade=True):
     return formatar_numero(valor, 2)
 
 
+def unidade_cheia(unidade):
+    """Retorna ``(fator, unidade_exibicao)`` para exibir preço por uma unidade "cheia".
+
+    Massa (base g) → por **kg** (×1000); volume (base ml) → por **L** (×1000);
+    contagem (base un) → por **un** (×1). Usado para que itens baratos por g/ml não
+    apareçam como R$ 0,00 ao formatar com 2 casas.
+    """
+    superior = UNIDADE_SUPERIOR.get(str(unidade or ""))
+    if superior:
+        return superior[1], superior[0]
+    return Decimal("1"), str(unidade or "")
+
+
 def numero_html(valor):
     return format_html('<span class="number-cell">{}</span>', formatar_numero(valor, 2))
 
@@ -154,6 +167,37 @@ def dinheiro_html(valor):
     return format_html(
         '<span class="money-cell"><span class="money-cell__currency">R$</span><span class="money-cell__value">{}</span></span>',
         formatar_numero(valor, 2),
+    )
+
+
+def preco_por_unidade_html(valor, unidade):
+    """Renderiza um preço de referência por unidade cheia (ex.: ``R$ 3,80 / kg``).
+
+    Converte o preço por unidade de estoque (g/ml/un) para a unidade legível e acrescenta
+    o sufixo da unidade, evitando os ``R$ 0,00`` de itens baratos medidos em g/ml.
+    """
+    fator, unidade_exibicao = unidade_cheia(unidade)
+    valor_convertido = decimalizar(valor) * fator
+    return format_html(
+        '<span class="money-unit">{}<span class="money-unit__unit">/ {}</span></span>',
+        dinheiro_html(valor_convertido),
+        sigla_unidade(unidade_exibicao),
+    )
+
+
+def badge_html(texto, variante="neutral", icone=None):
+    """Selo (pill) colorido reutilizável para status e rótulos curtos no admin.
+
+    ``variante`` é uma das cores definidas em ``admin-theme.css`` (``red``, ``green``,
+    ``blue``, ``amber``, ``yellow``, ``orange``, ``purple``, ``neutral``) — com contraste
+    adequado em tema claro e escuro. ``icone`` opcional é um nome de Material Symbol.
+    """
+    icone_html = format_html('<span class="material-symbols-outlined md-16">{}</span>', icone) if icone else ""
+    return format_html(
+        '<span class="belf-badge belf-badge--{}">{}{}</span>',
+        variante,
+        icone_html,
+        texto,
     )
 
 

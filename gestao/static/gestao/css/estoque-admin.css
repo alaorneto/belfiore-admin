@@ -17,59 +17,32 @@
     border: 0;
     border-bottom: 3px solid transparent;
     border-radius: 0;
-    color: var(--color-base-400);
+    color: var(--belf-text-muted);
     cursor: pointer;
     display: inline-flex;
     font-size: 1rem;
     font-weight: 600;
-    gap: 0.5rem;
+    gap: var(--belf-space-2);
     padding: 0.5rem 0.25rem 0.625rem;
-    transition: border-color 0.15s ease, color 0.15s ease;
-}
-
-.dark .estoque-tab {
-    color: var(--color-base-500);
+    transition: border-color var(--belf-transition), color var(--belf-transition);
 }
 
 .estoque-tab:hover {
     background: transparent;
     border-color: transparent;
-    color: var(--color-font-important-light);
-}
-
-.dark .estoque-tab:hover {
-    background: transparent;
-    border-color: transparent;
-    color: var(--color-font-important-dark);
+    color: var(--belf-text-strong);
 }
 
 .estoque-tab .material-symbols-outlined {
     font-size: 1.125rem;
 }
 
-.estoque-tab[aria-selected="true"] {
-    background: transparent;
-    border-bottom-color: var(--color-primary-600);
-    color: var(--color-primary-600);
-    font-weight: 700;
-}
-
-.dark .estoque-tab[aria-selected="true"] {
-    background: transparent;
-    border-bottom-color: var(--color-primary-500);
-    color: var(--color-primary-500);
-}
-
+.estoque-tab[aria-selected="true"],
 .estoque-tab[aria-selected="true"]:hover {
     background: transparent;
-    border-bottom-color: var(--color-primary-600);
-    color: var(--color-primary-600);
-}
-
-.dark .estoque-tab[aria-selected="true"]:hover {
-    background: transparent;
-    border-bottom-color: var(--color-primary-500);
-    color: var(--color-primary-500);
+    border-bottom-color: var(--belf-accent);
+    color: var(--belf-accent);
+    font-weight: 700;
 }
 
 .estoque-table {
@@ -92,7 +65,7 @@
 }
 
 .estoque-sort .material-symbols-outlined {
-    color: var(--color-base-400);
+    color: var(--belf-text-muted);
     font-size: 1rem;
 }
 
@@ -118,6 +91,16 @@
     text-align: right;
     width: 12%;
 }
+
+/* Indicadores de movimento (extrato), com cor por tema via tokens. */
+.estoque-mov {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--belf-space-1);
+}
+
+.estoque-mov--entrada { color: var(--belf-green-fg); }
+.estoque-mov--saida { color: var(--belf-red-fg); }
 
 .estoque-number {
     font-variant-numeric: tabular-nums;

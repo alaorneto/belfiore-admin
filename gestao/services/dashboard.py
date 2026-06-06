@@ -22,6 +22,7 @@ from django.utils.safestring import mark_safe
 from gestao.models import Compra, Produto, ProducaoProduto, ProducaoReceita, StatusVenda, Venda
 from gestao.services.estoque import linhas_estoque
 from gestao.utils.formatacao import (
+    badge_html,
     dinheiro_html,
     formatar_dinheiro,
     formatar_lote,
@@ -307,11 +308,11 @@ def proximos_vencimentos(dias=7, limite=10):
 
 
 def tipo_vencimento_html(linha):
-    classes = {
-        "ingrediente": "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
-        "consumivel": "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200",
-        "receita": "bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-200",
-        "produto": "bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-200",
+    variantes = {
+        "ingrediente": "blue",
+        "consumivel": "green",
+        "receita": "purple",
+        "produto": "amber",
     }
     icones = {
         "ingrediente": "spa",
@@ -319,27 +320,21 @@ def tipo_vencimento_html(linha):
         "receita": "restaurant",
         "produto": "inventory_2",
     }
-    return format_html(
-        '<span class="inline-flex items-center gap-1 px-2 py-1 rounded-default text-xs font-medium {}">'
-        '<span class="material-symbols-outlined md-16">{}</span>{}</span>',
-        classes.get(linha["tipo"], "bg-base-100 text-font-default-light dark:bg-base-800 dark:text-font-default-dark"),
-        icones.get(linha["tipo"], "inventory_2"),
+    return badge_html(
         linha["tipo_label"],
+        variantes.get(linha["tipo"], "neutral"),
+        icone=icones.get(linha["tipo"], "inventory_2"),
     )
 
 
 def dias_vencimento_html(dias_restantes):
     if dias_restantes <= 1:
-        classes = "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-200"
+        variante = "red"
     elif dias_restantes <= 3:
-        classes = "bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-200"
+        variante = "orange"
     else:
-        classes = "bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-200"
-    return format_html(
-        '<span class="inline-flex items-center justify-center px-2 py-1 rounded-default text-xs font-bold {}">{}</span>',
-        classes,
-        dias_restantes,
-    )
+        variante = "yellow"
+    return badge_html(str(dias_restantes), variante)
 
 
 def proximos_vencimentos_table(linhas):
@@ -416,10 +411,17 @@ def dashboard_context():
     inicio_atual, fim_atual = intervalo_mes(hoje)
     inicio_anterior, fim_anterior = intervalo_mes(adicionar_meses(inicio_atual, -1))
 
-    compras_atual = compras_no_periodo(inicio_atual, fim_atual)
-    compras_anterior = compras_no_periodo(inicio_anterior, fim_anterior)
-    vendas_atual = vendas_no_periodo(inicio_atual, fim_atual)
-    vendas_anterior = vendas_no_periodo(inicio_anterior, fim_anterior)
+    # Comparação "mês até hoje" × "mesmo período do mês anterior": o mês corrente está em
+    # curso, então comparar o mês inteiro contra o anterior faria tudo aparecer como queda
+    # de -100% no começo do mês. Limitamos ambos os períodos ao mesmo número de dias.
+    fim_atual_parcial = min(hoje + timedelta(days=1), fim_atual)
+    dias_decorridos = (fim_atual_parcial - inicio_atual).days
+    fim_anterior_parcial = min(inicio_anterior + timedelta(days=dias_decorridos), fim_anterior)
+
+    compras_atual = compras_no_periodo(inicio_atual, fim_atual_parcial)
+    compras_anterior = compras_no_periodo(inicio_anterior, fim_anterior_parcial)
+    vendas_atual = vendas_no_periodo(inicio_atual, fim_atual_parcial)
+    vendas_anterior = vendas_no_periodo(inicio_anterior, fim_anterior_parcial)
     producoes_atual = producoes_no_periodo(inicio_atual, fim_atual)
     producoes_anterior = producoes_no_periodo(inicio_anterior, fim_anterior)
 
@@ -434,14 +436,19 @@ def dashboard_context():
             "anterior": formats.date_format(inicio_anterior, "F Y"),
         },
         "cards": [
-            card("Compras no mês", compras_atual, compras_anterior, "shopping_cart", "Comparado ao mês anterior"),
-            card("Receita de vendas", vendas_atual["receita"], vendas_anterior["receita"], "point_of_sale", "Vendas registradas no mês"),
+            card("Compras no mês", compras_atual, compras_anterior, "shopping_cart", "Comparado ao mesmo período do mês anterior"),
+            card("Receita de vendas", vendas_atual["receita"], vendas_anterior["receita"], "point_of_sale", "Comparado ao mesmo período do mês anterior"),
             card("Lucro bruto", vendas_atual["lucro"], vendas_anterior["lucro"], "trending_up", "Receita menos custo estimado dos produtos"),
             card("Margem de lucro", vendas_atual["margem"], vendas_anterior["margem"], "percent", "Lucro bruto sobre receita de vendas"),
         ],
         "operacao": {
             "vendas": vendas_atual["quantidade"],
             "vendas_pendentes": vendas_atual["pendentes"],
+            "ticket_medio": dinheiro_html(
+                vendas_atual["receita"] / vendas_atual["quantidade"]
+                if vendas_atual["quantidade"]
+                else Decimal("0")
+            ),
             "producao_receitas": producoes_atual["receitas"],
             "producao_produtos": producoes_atual["produtos"],
             "producao_receitas_anterior": producoes_anterior["receitas"],

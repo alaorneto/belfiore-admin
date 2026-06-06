@@ -56,7 +56,9 @@ from .utils.formatacao import (
     formatar_percentual,
     formatar_quantidade,
     formatar_telefone,
+    badge_html,
     numero_html,
+    preco_por_unidade_html,
     quantidade_html,
     sigla_unidade,
 )
@@ -105,6 +107,15 @@ from .models import (
 admin.site.site_header = "Belfiore - massas artesanais"
 admin.site.site_title = "Administração Belfiore"
 admin.site.index_title = "Belfiore - massas artesanais"
+
+
+# Variantes de cor dos selos de status (ver .belf-badge--* em admin-theme.css).
+STATUS_VENDA_VARIANTE = {
+    StatusVenda.RECEBIDO: "blue",
+    StatusVenda.PRONTA_ENTREGA: "amber",
+    StatusVenda.ENTREGUE: "green",
+    StatusVenda.CANCELADA: "red",
+}
 
 
 def dashboard_view(request):
@@ -310,18 +321,14 @@ def venda_tem_uso_historico(venda):
 
 
 def aviso_informativo_html(titulo, texto, link_texto=None, link_url=None):
+    """Caixa de aviso informativo (azul) usando o componente central ``.belf-notice``."""
     link = ""
     if link_texto and link_url:
-        link = format_html(
-            '<p class="mt-3"><a class="font-medium text-primary-700 hover:underline dark:text-primary-400" href="{}">{}</a></p>',
-            link_url,
-            link_texto,
-        )
+        link = format_html('<a class="belf-notice__link" href="{}">{}</a>', link_url, link_texto)
     return format_html(
-        '<div class="mb-6 flex gap-3 rounded-default bg-blue-500/10 p-3 text-sm text-blue-950 '
-        'dark:bg-blue-400/10 dark:text-blue-100">'
-        '<span class="material-symbols-outlined md-18 shrink-0 text-blue-700 dark:text-blue-300">info</span>'
-        '<div><p class="font-semibold">{}</p><p class="mt-1">{}</p>{}</div>'
+        '<div class="belf-notice">'
+        '<span class="belf-notice__icon material-symbols-outlined md-18">info</span>'
+        '<div><p class="belf-notice__title">{}</p><p class="belf-notice__text">{}</p>{}</div>'
         "</div>",
         titulo,
         texto,
@@ -334,10 +341,26 @@ class InlineBloqueiaSePaiUsado:
 
     Subclasses definem ``pai_bloqueado(obj)`` (ex.: receita/produto/compra/venda com
     uso histórico) para congelar os componentes daquele registro.
+
+    Opcionalmente, ``display_fields`` define um conjunto de colunas **somente leitura** usado
+    quando o pai está bloqueado — útil para trocar campos de edição (input de quantidade +
+    coluna de unidade) por uma exibição tabular consolidada (ex.: "275 g" numa só coluna).
     """
+
+    display_fields = None
 
     def pai_bloqueado(self, obj):
         return False
+
+    def get_fields(self, request, obj=None):
+        if self.display_fields and self.pai_bloqueado(obj):
+            return self.display_fields
+        return super().get_fields(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if self.display_fields and self.pai_bloqueado(obj):
+            return self.display_fields
+        return super().get_readonly_fields(request, obj)
 
     def has_add_permission(self, request, obj=None):
         return False if self.pai_bloqueado(obj) else super().has_add_permission(request, obj)
@@ -671,6 +694,18 @@ class CompraItemDisplayMixin:
     def preco_unitario_formatado(self, obj):
         return dinheiro_html(obj.preco_unitario)
 
+    @admin.display(description="Tipo do item")
+    def tipo_item_label(self, obj):
+        if obj and obj.ingrediente_apresentacao_id:
+            return "Ingrediente"
+        if obj and obj.consumivel_apresentacao_id:
+            return "Consumível"
+        return "-"
+
+    @admin.display(description="Item")
+    def item_apresentacao(self, obj):
+        return str(obj.apresentacao) if obj and obj.apresentacao else "-"
+
 
 class CompraItemInline(CompraItemDisplayMixin, CompraInlineBloqueada, TabularInline):
     model = CompraItem
@@ -689,9 +724,8 @@ class CompraItemInline(CompraItemDisplayMixin, CompraInlineBloqueada, TabularInl
     ]
 
     readonly_display_fields = [
-        "tipo_item",
-        "ingrediente_apresentacao",
-        "consumivel_apresentacao",
+        "tipo_item_label",
+        "item_apresentacao",
         "quantidade_formatada",
         "quantidade_estoque",
         "identificador_lote_formatado",
@@ -840,10 +874,10 @@ class ApresentacaoIngredienteAdmin(ApresentacaoAdmin):
 
 class ItemPrecificavelAdmin(ModelAdmin):
     exclude = ["unidade", "quantidade_por_item", "unidade_por_item", "preco_unitario_atual"]
-    list_display = ["nome", "categoria", "apresentacoes_formatadas", "preco_atual_formatado", "ultima_compra_em"]
+    list_display = ["nome", "categoria", "apresentacoes_formatadas", "preco_atual_formatado", "ultima_compra_formatada"]
     list_filter = [("categoria", RelatedDropdownFilter)]
     search_fields = ["nome", "categoria__nome"]
-    readonly_fields = ["preco_atual_formatado", "ultima_compra_em"]
+    readonly_fields = ["preco_atual_formatado", "ultima_compra_formatada"]
     autocomplete_fields = ["categoria"]
     inlines = [ApresentacaoIngredienteInline]
 
@@ -852,9 +886,13 @@ class ItemPrecificavelAdmin(ModelAdmin):
         apresentacoes = obj.apresentacoes.filter(ativo=True).order_by("nome")
         return ", ".join(apresentacao.nome for apresentacao in apresentacoes) or "-"
 
-    @admin.display(description="Preço unitário atual")
+    @admin.display(description="Preço médio (últimas 3 compras)")
     def preco_atual_formatado(self, obj):
-        return dinheiro_html(obj.preco_unitario_atual)
+        return preco_por_unidade_html(obj.preco_unitario_atual, obj.unidade)
+
+    @admin.display(description="Última compra em", ordering="ultima_compra_em")
+    def ultima_compra_formatada(self, obj):
+        return formatar_data_br(obj.ultima_compra_em)
 
 
 @admin.register(Ingrediente)
@@ -892,11 +930,19 @@ class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
     autocomplete_fields = ["ingrediente"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
+    # Quando a receita está bloqueada (somente leitura), mostra "275 g" numa coluna só.
+    display_fields = ["ingrediente", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
         if obj and obj.ingrediente_id:
             return sigla_unidade(obj.ingrediente.unidade)
+        return "-"
+
+    @admin.display(description="Quantidade")
+    def quantidade_com_unidade(self, obj):
+        if obj and obj.ingrediente_id:
+            return quantidade_html(obj.quantidade, obj.ingrediente.unidade)
         return "-"
 
     @admin.display(description="Custo")
@@ -911,11 +957,18 @@ class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
     autocomplete_fields = ["receita_base"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["receita_base", "quantidade", "unidade_automatica", "custo_formatado"]
+    display_fields = ["receita_base", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
         if obj and obj.receita_base_id:
             return sigla_unidade(obj.receita_base.rendimento_unidade)
+        return "-"
+
+    @admin.display(description="Quantidade")
+    def quantidade_com_unidade(self, obj):
+        if obj and obj.receita_base_id:
+            return quantidade_html(obj.quantidade, obj.receita_base.rendimento_unidade)
         return "-"
 
     @admin.display(description="Custo")
@@ -929,6 +982,11 @@ class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
+    display_fields = ["profissional", "horas_formatada", "custo_formatado"]
+
+    @admin.display(description="Horas")
+    def horas_formatada(self, obj):
+        return quantidade_html(obj.horas, "h") if obj and obj.pk else "-"
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
@@ -1078,6 +1136,12 @@ class LoteAdminBase(ModelAdmin):
     def lote_formatado(self, obj):
         return formatar_lote(obj)
 
+    @admin.display(description="Situação", ordering="data_validade")
+    def validade_status(self, obj):
+        if obj.esta_vencido:
+            return badge_html("Vencido", "red", icone="warning")
+        return badge_html("Válido", "green", icone="check_circle")
+
 
 @admin.register(LoteIngrediente)
 class LoteIngredienteAdmin(LoteAdminBase):
@@ -1087,7 +1151,7 @@ class LoteIngredienteAdmin(LoteAdminBase):
         "quantidade_inicial_formatada",
         "quantidade_disponivel_formatada",
         "data_validade",
-        "esta_vencido",
+        "validade_status",
     ]
     list_filter = [("data_validade", RangeDateFilter), ("ingrediente", AutocompleteSelectFilter)]
     search_fields = ["ingrediente__nome"]
@@ -1108,7 +1172,7 @@ class LoteConsumivelAdmin(LoteAdminBase):
         "quantidade_inicial_formatada",
         "quantidade_disponivel_formatada",
         "data_validade",
-        "esta_vencido",
+        "validade_status",
     ]
     list_filter = [("data_validade", RangeDateFilter), ("consumivel", AutocompleteSelectFilter)]
     search_fields = ["consumivel__nome"]
@@ -1130,7 +1194,7 @@ class LoteReceitaAdmin(LoteAdminBase):
         "quantidade_disponivel_formatada",
         "data_validade",
         "custo_unitario_formatado",
-        "esta_vencido",
+        "validade_status",
     ]
     list_filter = [("data_validade", RangeDateFilter), ("receita", AutocompleteSelectFilter)]
     search_fields = ["receita__nome"]
@@ -1187,10 +1251,17 @@ class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
     autocomplete_fields = ["receita"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["receita", "quantidade", "unidade_automatica", "custo_formatado"]
+    display_fields = ["receita", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
         return sigla_unidade(obj.receita.rendimento_unidade) if obj and obj.receita_id else "-"
+
+    @admin.display(description="Quantidade")
+    def quantidade_com_unidade(self, obj):
+        if obj and obj.receita_id:
+            return quantidade_html(obj.quantidade, obj.receita.rendimento_unidade)
+        return "-"
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
@@ -1203,10 +1274,17 @@ class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
     autocomplete_fields = ["ingrediente"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
+    display_fields = ["ingrediente", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
         return sigla_unidade(obj.ingrediente.unidade) if obj and obj.ingrediente_id else "-"
+
+    @admin.display(description="Quantidade")
+    def quantidade_com_unidade(self, obj):
+        if obj and obj.ingrediente_id:
+            return quantidade_html(obj.quantidade, obj.ingrediente.unidade)
+        return "-"
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
@@ -1219,10 +1297,17 @@ class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
     autocomplete_fields = ["consumivel"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["consumivel", "quantidade", "unidade_automatica", "custo_formatado"]
+    display_fields = ["consumivel", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
         return sigla_unidade(obj.consumivel.unidade) if obj and obj.consumivel_id else "-"
+
+    @admin.display(description="Quantidade")
+    def quantidade_com_unidade(self, obj):
+        if obj and obj.consumivel_id:
+            return quantidade_html(obj.quantidade, obj.consumivel.unidade)
+        return "-"
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
@@ -1235,6 +1320,11 @@ class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
+    display_fields = ["profissional", "horas_formatada", "custo_formatado"]
+
+    @admin.display(description="Horas")
+    def horas_formatada(self, obj):
+        return quantidade_html(obj.horas, "h") if obj and obj.pk else "-"
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
@@ -1247,6 +1337,11 @@ class ProdutoAdicionalPercentualInline(ProdutoInlineBloqueada, TabularInline):
     autocomplete_fields = ["tipo"]
     readonly_fields = ["valor_formatado"]
     fields = ["tipo", "percentual", "valor_formatado"]
+    display_fields = ["tipo", "percentual_formatado", "valor_formatado"]
+
+    @admin.display(description="Percentual")
+    def percentual_formatado(self, obj):
+        return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.percentual)) if obj and obj.pk else "-"
 
     @admin.display(description="Valor")
     def valor_formatado(self, obj):
@@ -1445,7 +1540,7 @@ class ProdutoAdmin(ModelAdmin):
     def preco_venda_formatado(self, obj):
         return self._resumo_custo(obj, "preco_venda")
 
-    @admin.display(description="Margem de lucro", ordering="margem_lucro_percentual")
+    @admin.display(description="Margem de lucro (%)", ordering="margem_lucro_percentual")
     def margem_lucro_formatada(self, obj):
         return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.margem_lucro_percentual))
 
@@ -1553,7 +1648,7 @@ class LoteProdutoAdmin(LoteAdminBase):
         "quantidade_inicial_formatada",
         "quantidade_disponivel_formatada",
         "data_validade",
-        "esta_vencido",
+        "validade_status",
     ]
     list_filter = [("data_validade", RangeDateFilter), ("produto", AutocompleteSelectFilter)]
     search_fields = ["produto__nome"]
@@ -1715,8 +1810,8 @@ class VendaAdmin(ModelAdmin):
         "data",
         "cliente",
         "data_entrega",
-        "status",
-        "forma_pagamento",
+        "status_formatado",
+        "forma_pagamento_formatada",
         "subtotal_formatado",
         "desconto_percentual_formatado",
         "total_formatado",
@@ -1889,6 +1984,14 @@ class VendaAdmin(ModelAdmin):
     @admin.display(description="Desconto", ordering="desconto_percentual")
     def desconto_percentual_formatado(self, obj):
         return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.desconto_percentual))
+
+    @admin.display(description="Status", ordering="status")
+    def status_formatado(self, obj):
+        return badge_html(obj.get_status_display(), STATUS_VENDA_VARIANTE.get(obj.status, "neutral"))
+
+    @admin.display(description="Forma de pagamento", ordering="forma_pagamento")
+    def forma_pagamento_formatada(self, obj):
+        return obj.get_forma_pagamento_display()
 
 
 @admin.register(ReservaVendaProduto)

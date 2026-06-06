@@ -128,12 +128,12 @@
                             </td>
                             <td class="align-middle flex border-t border-base-200 font-normal px-3 py-2 text-left text-sm lg:py-3 lg:table-cell dark:border-base-800 before:flex before:capitalize before:content-[attr(data-label)] before:font-semibold before:text-font-important-light before:items-center before:mr-auto lg:before:hidden dark:before:text-font-important-dark" data-label="Movimento">
                                 {% if movimento.entrada %}
-                                    <span class="inline-flex items-center gap-1 text-primary-600 dark:text-primary-500">
+                                    <span class="estoque-mov estoque-mov--entrada">
                                         <span class="material-symbols-outlined md-18">add_circle</span>
                                         {{ movimento.descricao }}
                                     </span>
                                 {% else %}
-                                    <span class="inline-flex items-center gap-1 text-red-600">
+                                    <span class="estoque-mov estoque-mov--saida">
                                         <span class="material-symbols-outlined md-18">remove_circle</span>
                                         {{ movimento.descricao }}
                                     </span>

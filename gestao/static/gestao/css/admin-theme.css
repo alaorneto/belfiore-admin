@@ -1,18 +1,20 @@
-:root {
-    --belfiore-red: #be1e2d;
-    --belfiore-red-dark: #8f1722;
-}
+/* ============================================================================
+   Tema Belfiore — ajustes visuais do admin (Unfold).
+   Consome os tokens de design-tokens.css. NÃO definir cores/medidas fixas aqui:
+   usar sempre var(--belf-*). Badges e componentes numéricos vivem em
+   design-tokens.css (reutilizáveis em todas as telas).
+   ============================================================================ */
 
 .breadcrumbs,
 .breadcrumbs a,
 [aria-label="Breadcrumbs"],
 [aria-label="Breadcrumbs"] a {
-    color: var(--belfiore-red);
+    color: var(--belf-brand);
 }
 
 .breadcrumbs a:hover,
 [aria-label="Breadcrumbs"] a:hover {
-    color: var(--belfiore-red-dark);
+    color: var(--belf-brand-strong);
 }
 
 #nav-sidebar h2,
@@ -21,81 +23,26 @@
 aside h2,
 aside .font-semibold.uppercase,
 aside [class*="uppercase"] {
-    color: var(--belfiore-red);
+    color: var(--belf-brand);
 }
 
-.number-cell,
-.money-cell,
-.quantity-unit {
-    font-variant-numeric: tabular-nums;
-}
-
-.number-cell {
-    display: inline-block;
-    min-width: 4rem;
-    text-align: right;
-}
-
-.money-cell {
-    display: inline-grid;
-    gap: 0.375rem;
-    grid-template-columns: 1.75rem minmax(4.5rem, 1fr);
-    min-width: 7rem;
-    width: 100%;
-}
-
-.money-cell__currency {
-    text-align: left;
-}
-
-.money-cell__value {
-    text-align: right;
-}
-
-.quantity-unit {
-    display: inline-grid;
-    gap: 0.375rem;
-    grid-template-columns: minmax(4rem, 1fr) 2.25rem;
-    min-width: 6.5rem;
-    width: min(10rem, 100%);
-    white-space: nowrap;
-}
-
-.quantity-unit__number {
-    text-align: right;
-}
-
-.quantity-unit__unit {
-    text-align: left;
-    white-space: nowrap;
-}
-
+/* ---- Aviso (toast) de exclusão bloqueada ---- */
 .belfiore-delete-blocked-toast {
     align-items: flex-start !important;
-    background: color-mix(in oklch, var(--color-red-500, #ef4444) 14%, transparent) !important;
-    border: 1px solid color-mix(in oklch, var(--color-red-500, #ef4444) 35%, transparent) !important;
-    color: var(--color-red-900, #7f1d1d) !important;
+    background: var(--belf-red-bg) !important;
+    border: 1px solid color-mix(in srgb, var(--belf-red-solid) 35%, transparent) !important;
+    color: var(--belf-red-fg) !important;
     display: flex !important;
-    gap: 0.75rem !important;
+    gap: var(--belf-space-3) !important;
     transition: opacity 350ms ease, transform 350ms ease !important;
 }
 
-.dark .belfiore-delete-blocked-toast {
-    background: color-mix(in oklch, var(--color-red-400, #f87171) 16%, transparent) !important;
-    border-color: color-mix(in oklch, var(--color-red-400, #f87171) 32%, transparent) !important;
-    color: var(--color-red-100, #fee2e2) !important;
-}
-
 .belfiore-delete-blocked-toast__icon {
-    color: var(--color-red-600, #dc2626);
+    color: var(--belf-red-fg);
     flex: 0 0 auto;
     font-size: 1.25rem;
     line-height: 1.25rem;
     margin-top: 0.0625rem;
-}
-
-.dark .belfiore-delete-blocked-toast__icon {
-    color: var(--color-red-300, #fca5a5);
 }
 
 .belfiore-message-is-hiding {

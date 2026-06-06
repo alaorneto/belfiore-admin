@@ -1,0 +1,11 @@
+[Unit]
+Description=Agenda diária do backup do banco da Belfiore
+
+[Timer]
+# Todos os dias às 03:30 (horário do servidor).
+OnCalendar=*-*-* 03:30:00
+# Se o servidor estiver desligado no horário, roda assim que voltar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

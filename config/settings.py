@@ -327,6 +327,7 @@ UNFOLD = {
         ],
     },
     "STYLES": [
+        lambda request: static("gestao/css/design-tokens.css"),
         lambda request: static("gestao/css/admin-theme.css"),
     ],
     "SCRIPTS": [

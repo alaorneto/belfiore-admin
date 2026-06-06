@@ -27,12 +27,8 @@
     display: flex;
     align-items: center;
     font-weight: 600;
-    color: var(--color-font-important-light);
+    color: var(--belf-text-strong);
     white-space: nowrap;
-}
-
-.dark .dashboard-month-label {
-    color: var(--color-font-important-dark);
 }
 
 .dashboard-metric {
@@ -62,15 +58,15 @@
 }
 
 .dashboard-chart__bar--compras-new {
-    background: linear-gradient(90deg, #ef4444, #dc2626);
+    background: var(--belf-red-solid);
 }
 
 .dashboard-chart__bar--vendas-new {
-    background: linear-gradient(90deg, #22c55e, #16a34a);
+    background: var(--belf-green-solid);
 }
 
 .dashboard-chart__bar--lucro-new {
-    background: linear-gradient(90deg, #3b82f6, #2563eb);
+    background: var(--belf-blue-solid);
 }
 
 .dashboard-chart__bar:hover {
@@ -85,15 +81,15 @@
 }
 
 .dashboard-dot--compras-new {
-    background-color: #dc2626;
+    background-color: var(--belf-red-solid);
 }
 
 .dashboard-dot--vendas-new {
-    background-color: #16a34a;
+    background-color: var(--belf-green-solid);
 }
 
 .dashboard-dot--lucro-new {
-    background-color: #2563eb;
+    background-color: var(--belf-blue-solid);
 }
 
 /* ============================================
@@ -114,7 +110,7 @@
 
 .dashboard-chart__label,
 .dashboard-chart__value {
-    color: var(--color-base-500);
+    color: var(--belf-text-muted);
     font-size: 0.875rem;
     white-space: nowrap;
 }
@@ -153,14 +149,10 @@
 
 .dashboard-kpis div {
     align-items: center;
-    border-top: 1px solid var(--color-base-200);
+    border-top: 1px solid var(--belf-border);
     display: flex;
     justify-content: space-between;
-    padding: 0.75rem 0;
-}
-
-.dark .dashboard-kpis div {
-    border-color: var(--color-base-800);
+    padding: var(--belf-space-3) 0;
 }
 
 .dashboard-kpis div:first-child {
@@ -168,7 +160,7 @@
 }
 
 .dashboard-kpis dt {
-    color: var(--color-base-500);
+    color: var(--belf-text-muted);
 }
 
 .dashboard-kpis dd,
@@ -185,30 +177,22 @@
    ============================================ */
 .dashboard-td {
     align-items: center;
-    border-top: 1px solid var(--color-base-200);
+    border-top: 1px solid var(--belf-border);
     display: flex;
     font-size: 0.875rem;
-    gap: 1rem;
+    gap: var(--belf-space-4);
     min-width: 0;
     overflow: hidden;
-    padding: 0.75rem;
+    padding: var(--belf-space-3);
     text-align: left;
 }
 
-.dark .dashboard-td {
-    border-color: var(--color-base-800);
-}
-
 .dashboard-td::before {
-    color: var(--color-base-900);
+    color: var(--belf-text-strong);
     content: attr(data-label);
     display: flex;
     font-weight: 600;
     margin-right: auto;
-}
-
-.dark .dashboard-td::before {
-    color: var(--color-base-100);
 }
 
 @media (min-width: 1024px) {
@@ -249,21 +233,8 @@
     transform: scale(1.1);
 }
 
-/* Badges de tipo com melhor visual */
-.dashboard-page [class*="bg-blue-100"],
-.dashboard-page [class*="bg-green-100"],
-.dashboard-page [class*="bg-purple-100"],
-.dashboard-page [class*="bg-amber-100"],
-.dashboard-page [class*="bg-red-100"],
-.dashboard-page [class*="bg-orange-100"],
-.dashboard-page [class*="bg-yellow-100"] {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-}
-
-/* Pulse para itens em risco */
-.dashboard-page [class*="bg-red-100"] {
+/* Pulse para itens em risco (badges vermelhos: vencimento em <= 1 dia) */
+.dashboard-page .belf-badge--red {
     animation: pulse-red 2s ease-in-out infinite;
 }
 

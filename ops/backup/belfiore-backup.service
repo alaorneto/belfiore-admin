@@ -1,0 +1,14 @@
+[Unit]
+Description=Backup do banco SQLite da Belfiore
+After=network.target
+
+[Service]
+Type=oneshot
+User=belfiore
+Group=belfiore
+# Configuração opcional (retenção e destino offsite). O "-" faz o systemd não falhar se
+# o arquivo não existir. Ver belfiore-backup.env.example.
+EnvironmentFile=-/etc/belfiore-backup.env
+# Chama via bash explicitamente para não depender do bit de execução do arquivo
+# (que pode não ser preservado ao versionar a partir do Windows).
+ExecStart=/bin/bash /srv/belfiore-admin/current/ops/backup/belfiore-backup.sh

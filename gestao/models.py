@@ -103,6 +103,12 @@ class ComponenteComCustoMixin:
 QUANTIDADE_ESTOQUE = Decimal("0.001")
 CASAS_DECIMAIS_DINHEIRO = Decimal("0.000001")
 
+# O custo de referência de ingredientes/consumíveis (preco_unitario_atual) é a média do
+# custo por unidade de estoque das últimas N compras do item. Usar uma média (em vez do
+# preço da última compra) evita que uma única compra atípica distorça o custo, e limitar
+# às mais recentes evita que preços antigos/defasados contribuam para receitas e produtos.
+COMPRAS_PARA_PRECO_MEDIO = 3
+
 
 def quantizar_quantidade(valor):
     """Arredonda quantidades de estoque para 3 casas decimais (precisão de grama/ml)."""
@@ -286,7 +292,7 @@ class ItemPrecificavel(TimeStampedModel):
         max_digits=12,
         decimal_places=6,
         default=Decimal("0"),
-        help_text="Atualizado automaticamente pelo item de compra mais recente.",
+        help_text="Média do custo das últimas 3 compras (atualizado automaticamente).",
     )
     ultima_compra_em = models.DateField(null=True, blank=True, editable=False)
 
@@ -612,26 +618,30 @@ class CompraItem(TimeStampedModel):
 
     @classmethod
     def atualizar_preco_atual_do_item(cls, item):
-        """Recalcula ``preco_unitario_atual`` do item com base na compra mais recente.
+        """Recalcula ``preco_unitario_atual`` como a média das últimas compras do item.
 
-        Usado tanto ao salvar quanto ao excluir um item de compra, garantindo que o
-        custo de referência sempre reflita a última aquisição existente (ou zero se
-        não houver nenhuma).
+        Considera o ``custo_unitario_estoque`` das até ``COMPRAS_PARA_PRECO_MEDIO`` (3)
+        compras mais recentes do item e usa a **média simples** desses custos. Cada compra
+        pesa igual, independentemente da quantidade, refletindo o "preço médio das últimas
+        compras". ``ultima_compra_em`` recebe a data da compra mais recente.
+
+        Usado tanto ao salvar quanto ao excluir um item de compra, garantindo que o custo
+        de referência sempre reflita as aquisições existentes (ou zero se não houver nenhuma).
         """
         if not item:
             return
 
         filtro = {"ingrediente": item} if isinstance(item, Ingrediente) else {"consumivel": item}
-        compra_mais_recente = (
+        compras_recentes = list(
             cls.objects.filter(**filtro)
             .select_related("compra")
-            .order_by("-compra__data_aquisicao", "-compra_id", "-id")
-            .first()
+            .order_by("-compra__data_aquisicao", "-compra_id", "-id")[:COMPRAS_PARA_PRECO_MEDIO]
         )
 
-        if compra_mais_recente:
-            item.preco_unitario_atual = compra_mais_recente.custo_unitario_estoque
-            item.ultima_compra_em = compra_mais_recente.compra.data_aquisicao
+        if compras_recentes:
+            custos = [compra_item.custo_unitario_estoque for compra_item in compras_recentes]
+            item.preco_unitario_atual = quantizar_dinheiro(sum(custos, Decimal("0")) / len(custos))
+            item.ultima_compra_em = compras_recentes[0].compra.data_aquisicao
         else:
             item.preco_unitario_atual = Decimal("0")
             item.ultima_compra_em = None

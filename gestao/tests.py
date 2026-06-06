@@ -191,7 +191,7 @@ class DadosIniciaisTests(TestCase):
 
 
 class PrecificacaoTests(GestaoBaseTestCase):
-    def test_preco_atual_usa_compra_mais_recente_e_cria_lotes(self):
+    def test_preco_atual_usa_media_das_ultimas_compras_e_cria_lotes(self):
         self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-04-10", data="2026-01-10")
         self.comprar_ingrediente(self.farinha, "1000", "14.00", "2026-04-20", data="2026-02-10")
         self.comprar_consumivel(self.caixa, "10", "8.00")
@@ -199,11 +199,25 @@ class PrecificacaoTests(GestaoBaseTestCase):
         self.farinha.refresh_from_db()
         self.caixa.refresh_from_db()
 
-        self.assertEqual(self.farinha.preco_unitario_atual, Decimal("0.0140"))
+        # Média das duas compras existentes: (0,010 + 0,014) / 2 = 0,012 por grama.
+        self.assertEqual(self.farinha.preco_unitario_atual, Decimal("0.012000"))
         self.assertEqual(str(self.farinha.ultima_compra_em), "2026-02-10")
         self.assertEqual(self.farinha.lotes.count(), 2)
         self.assertEqual(self.caixa.preco_unitario_atual, Decimal("0.8000"))
         self.assertEqual(self.caixa.lotes.get().quantidade_disponivel, Decimal("10.000"))
+
+    def test_preco_medio_considera_apenas_as_tres_compras_mais_recentes(self):
+        # Compra antiga e cara que deve ser descartada (fora das 3 mais recentes).
+        self.comprar_ingrediente(self.farinha, "1000", "100.00", "2026-12-01", data="2026-01-01")
+        self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-12-01", data="2026-02-01")
+        self.comprar_ingrediente(self.farinha, "1000", "12.00", "2026-12-01", data="2026-03-01")
+        self.comprar_ingrediente(self.farinha, "1000", "14.00", "2026-12-01", data="2026-04-01")
+
+        self.farinha.refresh_from_db()
+
+        # Média das 3 últimas: (0,010 + 0,012 + 0,014) / 3 = 0,012 (a compra de 0,100 é ignorada).
+        self.assertEqual(self.farinha.preco_unitario_atual, Decimal("0.012000"))
+        self.assertEqual(str(self.farinha.ultima_compra_em), "2026-04-01")
 
     def test_item_de_compra_calcula_total_a_partir_do_preco_unitario_e_copia_identificador_de_lote(self):
         item = self.comprar_ingrediente(

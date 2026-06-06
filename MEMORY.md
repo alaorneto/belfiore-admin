@@ -35,18 +35,28 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 - `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque.
 - `gestao/utils/formatacao.py` — formatação pt-BR (dinheiro, quantidade+unidade, datas, CPF/telefone).
 - `gestao/unfold_filters.py` — filtros customizados do admin.
+- `gestao/static/gestao/css/design-tokens.css` — **sistema de layout centralizado**: todos os
+  tokens (`--belf-*`) de cor (claro/escuro), espaçamento, raio, larguras numéricas, links e
+  botões, mais os componentes base reutilizáveis (`.belf-badge`, `.belf-link`, `.belf-btn`,
+  `.belf-notice`, `.money-cell`, `.quantity-unit`, ...). Carregado global via `UNFOLD["STYLES"]`.
+- `gestao/static/gestao/css/admin-theme.css` e `*-admin*.css` — estilos por tela; **consomem os
+  tokens** (`var(--belf-*)`), sem cores/medidas fixas.
 - `gestao/static/gestao/js/*.js` — cálculo "ao vivo" nos formulários (receita, produto, venda, perda).
 - `gestao/tests.py` — suíte de testes (≈95 testes; cobre precificação, estoque, admin, dashboard).
 - `gestao/migrations/0001_initial.py` — inclui categorias iniciais (seed).
 - `docs/` — `plano_testes_sistema.md`, `roteiro_qa_fluxo_completo.md`.
+- `ops/backup/` — rotina de backup do banco em produção (script + units systemd + README).
 
 ## Modelo de domínio (fluxo)
 
 1. **Compras**: ingredientes e consumíveis são comprados em **apresentações** comerciais
    (ex.: pacote de 1 kg, caixa com 100 un). `CompraItem` (uma apresentação de ingrediente
    **ou** de consumível) gera um lote (`LoteIngrediente`/`LoteConsumivel`) com quantidade
-   convertida para a unidade de estoque, custo unitário e validade. A compra **mais recente**
-   define o `preco_unitario_atual` do item.
+   convertida para a unidade de estoque, custo unitário e validade. O `preco_unitario_atual`
+   do item é a **média simples do `custo_unitario_estoque` das últimas 3 compras**
+   (`COMPRAS_PARA_PRECO_MEDIO`), calculada em `CompraItem.atualizar_preco_atual_do_item`;
+   `ultima_compra_em` guarda a data da compra mais recente. Limitar às 3 últimas evita que
+   preços antigos/defasados distorçam o custo de receitas e produtos.
 2. **Receitas** (`Receita`): combinam ingredientes (`ReceitaIngrediente`), outras receitas
    (`ReceitaReceita`) e mão de obra (`ReceitaTrabalho`); rendem uma quantidade
    (`rendimento_quantidade`/`rendimento_unidade`). Custo total ÷ rendimento = custo por unidade.
@@ -100,12 +110,25 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   desnecessárias em campos; prefira docstrings/comentários.
 - Refatorar métodos/bases (sem mexer em campos) **não** gera migração; sempre confirme com
   `makemigrations --check --dry-run`.
+- **Classes Tailwind arbitrárias geradas no Python NÃO entram no CSS** do Unfold (o build do
+  Unfold só inclui as utilitárias que ele mesmo usa; ele não escaneia `.py`). Ex.: `bg-red-900`
+  existe, mas `text-red-200` não → no escuro o texto ficava ilegível. Para cores/badges use
+  **classes próprias no `admin-theme.css`** (ex.: `.belf-badge--*`), não utilitárias Tailwind via Python.
+- **Alinhamento tabular** de números: componentes `.money-cell`/`.money-unit`/`.quantity-unit`
+  usam colunas de largura fixa (número à direita, unidade ao lado); as células de tabela que os
+  contêm são alinhadas à direita por `td:has(...)` em `admin-theme.css`. Em telas de exibição,
+  quantidade sempre vem junto da unidade (ex.: "500 g"), nunca em coluna separada.
 
 ## Convenções
 
 - Código, nomes, comentários e mensagens em **português**.
 - Lógica de negócio fica em `models.py`/`services/`; `admin.py` cuida só de orquestração e
   apresentação. Formatação centralizada em `utils/formatacao.py`.
+- **Layout/estilo**: toda cor, espaçamento, raio, etc. vem dos **tokens `--belf-*`** em
+  `design-tokens.css` (com variações claro/`.dark`). Nunca usar cor/medida fixa nem classes
+  Tailwind arbitrárias via Python; usar os tokens e os componentes base (`.belf-badge`,
+  `.belf-link`, `.belf-btn`, `.belf-notice`). Para um item visual novo, primeiro veja se há
+  token/componente; se faltar, adicione o token em `design-tokens.css` e só então use.
 - Sempre rodar `uv run python manage.py test gestao` antes de concluir uma alteração.
 
 ## Infraestrutura e Deploy
@@ -138,6 +161,7 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   - `releases/<YYYYmmddHHMMSS>/` — cada deploy é um clone novo; mantém só as **5 últimas**.
   - `shared/` — dados **persistentes** entre releases: **`db.sqlite3`**, `uv-python/`, `uv-cache/`.
   - `current` — **symlink** para a release ativa (troca atômica no fim do deploy).
+  - `backups/` — cópias do banco (geradas por `ops/backup/`, persistem entre deploys).
   - `.local/bin/uv` — binário do `uv` usado no deploy.
   - Roda como o usuário **`belfiore`**; **SELinux ativo** (deploy faz `restorecon` nos estáticos).
 - **Bare repo de deploy**: `/var/repos/belfiore-admin.git`, acessado por SSH (usuário `git`). [confirmado]
@@ -184,11 +208,13 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ### Riscos operacionais conhecidos
 
-- ⚠️ **Sem backup do banco**: o banco real é **`/srv/belfiore-admin/shared/db.sqlite3`**
-  (persistido em `shared/`, fora das releases). **Não tem rotina de backup** e não é
-  versionado → perda total dos dados em caso de falha do servidor. **Recomendado** backup
-  periódico (ex.: `sqlite3 .backup` diário desse arquivo, enviado para outro local/offsite).
-  [confirmado — pendente de implementação]
+- **Backup do banco** (`/srv/belfiore-admin/shared/db.sqlite3`): rotina **local** versionada
+  no repo em **`ops/backup/`** (script `sqlite3 .backup` + `systemd timer` diário às 03:30,
+  cópias gz rotacionadas em `/srv/belfiore-admin/backups`). Suporta **envio offsite opcional**
+  (rsync/scp ou rclone) via `/etc/belfiore-backup.env` (`BELFIORE_OFFSITE_*`). [confirmado — versionado]
+  ⚠️ **Pendente: instalar as units no servidor** (`/etc/systemd/system/`, ver
+  `ops/backup/README.md`) e, se quiser offsite, definir o destino — enquanto não instalado,
+  **não há backup rodando**.
 - Sem ambiente de homologação: mudanças vão direto de `main` para produção — validar bem
   localmente antes de fazer push em `main`.
 
@@ -214,6 +240,48 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (layout, rodada 4 — sistema centralizado): criado **`design-tokens.css`**
+  (registrado em `UNFOLD["STYLES"]`, global) como fonte única de tokens `--belf-*` (cores
+  claro/escuro, espaçamento, raio, larguras numéricas, links, botões) + componentes base
+  reutilizáveis (`.belf-badge`, `.belf-link`, `.belf-btn`, `.belf-notice`, `.money-cell`,
+  `.money-unit`, `.quantity-unit`, `.number-cell`). `admin-theme.css`, `dashboard-admin.css`
+  e `estoque-admin.css` refatorados para consumir os tokens (removidos overrides `.dark`
+  redundantes e cores fixas; cores do gráfico do painel agora via tokens). `aviso_informativo_html`
+  passou a usar `.belf-notice` (antes classes Tailwind que falhavam no escuro). Telas revisadas
+  em tema claro e escuro.
+- **2026-06** (layout, rodada 3 + backup offsite): badges agora usam classes próprias
+  `.belf-badge--*` (em `admin-theme.css`), com cores **legíveis em tema claro e escuro**
+  (antes, classes Tailwind arbitrárias geradas no Python não entravam no build do Unfold →
+  texto ilegível no escuro). `badge_html(texto, variante, icone)` refatorado; dashboard usa
+  as mesmas variantes. **Alinhamento tabular** em todas as tabelas: `td:has(.money-cell/
+  .money-unit/.quantity-unit/.number-cell)` → `text-align:right`; `.quantity-unit` e
+  `.money-unit` com colunas de número e unidade de **largura fixa** (decimais alinhados).
+  Inlines de receita/produto **bloqueados** passam a exibir quantidade+unidade numa coluna só
+  ("275 g") via `display_fields` no mixin `InlineBloqueiaSePaiUsado` (sem a coluna "Unidade"
+  separada). Backup ganhou **envio offsite opcional** (rsync/rclone) em `ops/backup/`.
+- **2026-06** (layout, rodada 2): dinheiro passou a layout **tabular** — `.money-cell` usa
+  coluna do número com **largura fixa** (`grid-template-columns: 1.5rem 5.5rem`) com cifrão à
+  esquerda e número à direita, alinhando as casas decimais entre as linhas em listas, resumos
+  e formulários (substitui o "juntos à direita" anterior). Lotes: `esta_vencido` virou badge
+  colorido **"Vencido"/"Válido"** (`validade_status` em `LoteAdminBase`), corrigindo o ✓ verde
+  que enganava. Painel: adicionado **Ticket médio** (receita ÷ nº de vendas) em "Operação no mês".
+- **2026-06** (usabilidade): (1) lista de ingredientes/consumíveis mostra o preço de
+  referência por **unidade cheia** (`R$/kg`, `R$/L`, `R$/un`) via `preco_por_unidade_html`,
+  evitando `R$ 0,00` em itens por g/ml; (2) **status da venda** vira badge colorido
+  (`badge_html` + `STATUS_VENDA_CLASSES`); (3) inline de compra bloqueada usa **coluna única**
+  "Item" + "Tipo do item" (em vez de duas colunas de apresentação); rótulos padronizados
+  ("Forma de pagamento", "Margem de lucro (%)"); (4) cards do **painel** comparam "mês até
+  hoje" × "mesmo período do mês anterior" (em vez do mês inteiro), evitando o `-100%` vermelho
+  no começo do mês. Helpers novos em `utils/formatacao.py`: `unidade_cheia`,
+  `preco_por_unidade_html`, `badge_html`.
+- **2026-06**: padronização de formatação de dinheiro — `.money-cell` (em `admin-theme.css`)
+  passou a manter "R$" e valor **juntos, alinhados à direita**, sem o vão que aparecia em
+  campos largos (resumo de custos do produto). Coluna "Última compra em" ganhou acento e
+  formato pt-BR via método de exibição (`ultima_compra_formatada`, sem migração).
+- **2026-06**: `preco_unitario_atual` passou a ser a **média das últimas 3 compras** do item
+  (antes era o preço da última compra) — `CompraItem.atualizar_preco_atual_do_item` +
+  constante `COMPRAS_PARA_PRECO_MEDIO`; migração `0002` (help_text) e `0003` (recálculo dos
+  itens existentes). Rótulo no admin: "Preço médio (últimas 3 compras)".
 - **2026-06**: corrigido bug do **preço zerado na lista de produtos** (guarda no
   `produto-admin.js`); corrigido teste de dashboard frágil (data relativa); adicionados
   **docstrings de regras de negócio** em models/services/admin/utils; refatoração DRY
