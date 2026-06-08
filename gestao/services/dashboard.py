@@ -4,9 +4,9 @@ Compara o mês atual com o anterior (compras, receita de vendas, lucro bruto e
 margem), monta a série dos últimos 6 meses para o gráfico, e lista produtos mais
 vendidos, alertas de estoque baixo e próximos vencimentos.
 
-Observação: o "lucro" usa o custo *atual* de produção dos produtos
-(``subtotal_pos_adicionais``), não o custo histórico no momento da venda — é uma
-estimativa gerencial, não um valor contábil.
+O "custo"/"lucro" usa a fotografia congelada de cada item (``VendaItem.custo``,
+ver ``VendaItemCusto``), e não o custo *atual* de produção do produto — assim o
+valor reflete o momento da venda mesmo que o produto tenha sido editado depois.
 """
 
 from calendar import monthrange
@@ -72,16 +72,16 @@ def compras_no_periodo(inicio, fim):
 
 
 def vendas_no_periodo(inicio, fim):
-    """Receita, custo estimado, lucro e margem das vendas não canceladas no período."""
+    """Receita, custo congelado, lucro e margem das vendas não canceladas no período."""
     vendas = (
         Venda.objects.filter(data__gte=inicio, data__lt=fim)
         .exclude(status=StatusVenda.CANCELADA)
-        .prefetch_related("itens__produto")
+        .prefetch_related("itens__custo__adicionais")
     )
     receita = sum((venda.total for venda in vendas), Decimal("0"))
     custo = sum(
         (
-            item.quantidade * item.produto.subtotal_pos_adicionais
+            item.quantidade * item.custo.subtotal_pos_adicionais_unitario
             for venda in vendas
             for item in venda.itens.all()
         ),

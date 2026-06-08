@@ -885,7 +885,12 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
     ``= subtotal_pre_adicionais``; somando os adicionais percentuais chega-se ao
     ``subtotal_pos_adicionais``; aplicando a ``margem_lucro_percentual`` obtém-se o
     ``preco_sugerido``. O ``preco_venda`` é o sugerido, a menos que haja um
-    ``preco_venda_manual``. Produtos com histórico ficam imutáveis (criar nova versão).
+    ``preco_venda_manual``.
+
+    Ao contrário de receita/compra/venda, o produto **pode ser editado livremente
+    mesmo depois de vendido** — cada ``VendaItem`` guarda sua própria fotografia
+    congelada da composição de custo (``VendaItemCusto``), então alterar o produto
+    não distorce o histórico nem os relatórios financeiros.
     """
 
     nome = models.CharField(max_length=150, unique=True)
@@ -949,25 +954,6 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
         """Preço efetivo de venda: o manual, se informado; senão o sugerido."""
         return self.preco_venda_manual if self.preco_venda_manual is not None else self.preco_sugerido
 
-    def clean(self):
-        super().clean()
-        if self.pk and self.tem_uso_historico():
-            original = Produto.objects.get(pk=self.pk)
-            if (
-                original.margem_lucro_percentual != self.margem_lucro_percentual
-                or original.preco_venda_manual != self.preco_venda_manual
-                or original.ativo != self.ativo
-            ):
-                raise ValidationError(
-                    "Este produto já possui vínculos históricos e custos/preços não podem ser alterados. Crie um novo produto a partir dele."
-                )
-
-    def tem_uso_historico(self):
-        """True se o produto já foi produzido, estocado ou vendido — torna-o imutável."""
-        if not self.pk:
-            return False
-        return self.producoes.exists() or self.lotes.exists() or self.itens_venda.exists()
-
     def __str__(self):
         return self.nome
 
@@ -1024,8 +1010,6 @@ class ProdutoReceita(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedMod
 
     def clean(self):
         super().clean()
-        if self.produto_id and self.produto.tem_uso_historico():
-            raise ValidationError("Este produto já possui vínculos históricos e suas receitas não podem ser alteradas.")
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.receita_id:
             self.unidade = self.receita.rendimento_unidade
@@ -1052,8 +1036,6 @@ class ProdutoIngrediente(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampe
 
     def clean(self):
         super().clean()
-        if self.produto_id and self.produto.tem_uso_historico():
-            raise ValidationError("Este produto já possui vínculos históricos e seus ingredientes não podem ser alterados.")
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.ingrediente_id:
             self.unidade = self.ingrediente.unidade
@@ -1080,8 +1062,6 @@ class ProdutoConsumivel(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStamped
 
     def clean(self):
         super().clean()
-        if self.produto_id and self.produto.tem_uso_historico():
-            raise ValidationError("Este produto já possui vínculos históricos e seus consumíveis não podem ser alterados.")
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.consumivel_id:
             self.unidade = self.consumivel.unidade
@@ -1105,8 +1085,6 @@ class ProdutoTrabalho(ValidatedSaveMixin, TimeStampedModel):
 
     def clean(self):
         super().clean()
-        if self.produto_id and self.produto.tem_uso_historico():
-            raise ValidationError("Este produto já possui vínculos históricos e seus trabalhos não podem ser alterados.")
         validar_positivo(self.horas, "horas", "As horas devem ser maiores que zero.")
 
     def __str__(self):
@@ -1129,8 +1107,6 @@ class ProdutoAdicionalPercentual(ValidatedSaveMixin, TimeStampedModel):
 
     def clean(self):
         super().clean()
-        if self.produto_id and self.produto.tem_uso_historico():
-            raise ValidationError("Este produto já possui vínculos históricos e seus adicionais não podem ser alterados.")
         validar_nao_negativo(self.percentual, "percentual", "O percentual não pode ser negativo.")
 
     def __str__(self):
@@ -1880,7 +1856,47 @@ class VendaItem(TimeStampedModel):
         if self.produto_id:
             self.preco_unitario = quantizar_dinheiro(self.produto.preco_venda)
         self.full_clean()
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if self.produto_id:
+                self._congelar_custo()
+
+    def _congelar_custo(self):
+        """Registra (ou atualiza) a fotografia da composição de custo do produto.
+
+        Roda no mesmo momento em que ``preco_unitario`` é fixado, e pelo mesmo motivo:
+        o produto pode ser editado livremente depois (inclusive após ser vendido), então
+        sem essa fotografia o "custo histórico" de uma venda antiga mudaria junto com o
+        produto atual — o que tornaria relatórios financeiros incorretos. Ver
+        ``VendaItemCusto``/``VendaItemAdicionalCusto``.
+        """
+        produto = self.produto
+        custo, _ = VendaItemCusto.objects.update_or_create(
+            venda_item=self,
+            defaults={
+                "custo_receitas_unitario": quantizar_dinheiro(
+                    sum((item.custo for item in produto.receitas.all()), Decimal("0"))
+                ),
+                "custo_ingredientes_unitario": quantizar_dinheiro(
+                    sum((item.custo for item in produto.ingredientes.all()), Decimal("0"))
+                ),
+                "custo_consumiveis_unitario": quantizar_dinheiro(
+                    sum((item.custo for item in produto.consumiveis.all()), Decimal("0"))
+                ),
+                "custo_trabalho_unitario": quantizar_dinheiro(produto.custo_trabalho),
+                "margem_lucro_percentual": produto.margem_lucro_percentual or Decimal("0"),
+            },
+        )
+        custo.adicionais.exclude(tipo__in=[item.tipo_id for item in produto.adicionais.all()]).delete()
+        for adicional in produto.adicionais.select_related("tipo").all():
+            VendaItemAdicionalCusto.objects.update_or_create(
+                custo=custo,
+                tipo=adicional.tipo,
+                defaults={
+                    "percentual": adicional.percentual,
+                    "valor_unitario": quantizar_dinheiro(adicional.valor),
+                },
+            )
 
     def clean(self):
         super().clean()
@@ -1893,6 +1909,73 @@ class VendaItem(TimeStampedModel):
 
     def __str__(self):
         return f"{self.produto} - {self.quantidade}"
+
+
+class VendaItemCusto(TimeStampedModel):
+    """Fotografia congelada da composição de custo do produto no momento da venda.
+
+    Espelha a cadeia de precificação de ``Produto`` (ver suas ``@property``), mas com
+    valores **fixados** em vez de recalculados — preserva o "custo histórico real" de
+    cada venda mesmo que o produto seja editado depois (composição, trabalho, margem
+    etc. deixaram de ser bloqueados após o uso histórico; ver ``Produto``). Os valores
+    são por unidade do produto, no mesmo espírito de ``VendaItem.preco_unitario``: a
+    base para os relatórios financeiros (ver ``services/relatorios.py``).
+    """
+
+    venda_item = models.OneToOneField(VendaItem, on_delete=models.CASCADE, related_name="custo")
+    custo_receitas_unitario = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), editable=False)
+    custo_ingredientes_unitario = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), editable=False)
+    custo_consumiveis_unitario = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), editable=False)
+    custo_trabalho_unitario = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), editable=False)
+    margem_lucro_percentual = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"), editable=False)
+
+    class Meta:
+        verbose_name = "custo do item de venda"
+        verbose_name_plural = "custos dos itens de venda"
+
+    @property
+    def custo_componentes_unitario(self):
+        return self.custo_receitas_unitario + self.custo_ingredientes_unitario + self.custo_consumiveis_unitario
+
+    @property
+    def subtotal_pre_adicionais_unitario(self):
+        return self.custo_componentes_unitario + self.custo_trabalho_unitario
+
+    @property
+    def total_adicionais_unitario(self):
+        return sum((item.valor_unitario for item in self.adicionais.all()), Decimal("0"))
+
+    @property
+    def subtotal_pos_adicionais_unitario(self):
+        return self.subtotal_pre_adicionais_unitario + self.total_adicionais_unitario
+
+    @property
+    def valor_lucro_unitario(self):
+        return self.subtotal_pos_adicionais_unitario * (self.margem_lucro_percentual or Decimal("0")) / Decimal("100")
+
+    @property
+    def preco_sugerido_unitario(self):
+        return self.subtotal_pos_adicionais_unitario + self.valor_lucro_unitario
+
+    def __str__(self):
+        return f"Custo de {self.venda_item}"
+
+
+class VendaItemAdicionalCusto(TimeStampedModel):
+    """Fotografia congelada de um adicional percentual do produto no momento da venda."""
+
+    custo = models.ForeignKey(VendaItemCusto, on_delete=models.CASCADE, related_name="adicionais")
+    tipo = models.ForeignKey(TipoAdicionalProduto, on_delete=models.PROTECT, related_name="custos_venda_item")
+    percentual = models.DecimalField(max_digits=6, decimal_places=2, editable=False)
+    valor_unitario = models.DecimalField(max_digits=14, decimal_places=6, default=Decimal("0"), editable=False)
+
+    class Meta:
+        verbose_name = "adicional do custo do item de venda"
+        verbose_name_plural = "adicionais do custo do item de venda"
+        unique_together = ["custo", "tipo"]
+
+    def __str__(self):
+        return f"{self.tipo} - {self.percentual}%"
 
 
 class ReservaVendaProduto(TimeStampedModel):

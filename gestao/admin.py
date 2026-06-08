@@ -12,6 +12,7 @@ A lógica de negócio em si vive em ``models.py`` e ``services/``; aqui ficam s�
 orquestração do admin e a formatação.
 """
 
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django import forms
@@ -27,7 +28,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from django.utils import formats
+from django.utils import formats, timezone
 from django.utils.html import format_html
 from django.utils.http import unquote
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
@@ -44,8 +45,9 @@ from unfold.decorators import action
 from unfold.enums import ActionVariant
 from unfold.widgets import UnfoldAdminSelect2Widget, UnfoldAdminTextInputWidget
 
-from .services.dashboard import dashboard_context
+from .services.dashboard import adicionar_meses, dashboard_context, intervalo_mes, primeiro_dia_mes
 from .services.estoque import detalhe_estoque, grupos_estoque
+from .services.relatorios import distribuicao_receita_por_componente, distribuicao_receita_table
 from .utils.formatacao import (
     dinheiro_html,
     formatar_codigo_lote,
@@ -125,6 +127,38 @@ def dashboard_view(request):
         "dashboard": dashboard_context(),
     }
     return TemplateResponse(request, "admin/gestao/dashboard.html", context)
+
+
+def mes_referencia_do_parametro(valor, padrao):
+    """Converte ``?mes=AAAA-MM`` no primeiro dia daquele mês; usa ``padrao`` se ausente/inválido."""
+    if valor:
+        try:
+            ano, mes = (int(parte) for parte in valor.split("-", 1))
+            return date(ano, mes, 1)
+        except (TypeError, ValueError):
+            pass
+    return primeiro_dia_mes(padrao)
+
+
+def relatorio_distribuicao_receita_view(request):
+    hoje = timezone.localdate()
+    referencia = mes_referencia_do_parametro(request.GET.get("mes"), hoje)
+    inicio, fim = intervalo_mes(referencia)
+    relatorio = distribuicao_receita_por_componente(inicio, fim)
+
+    mes_seguinte = adicionar_meses(inicio, 1)
+    context = {
+        **admin.site.each_context(request),
+        "title": "Distribuição da receita",
+        "relatorio": relatorio,
+        "tabela": distribuicao_receita_table(relatorio),
+        "periodo": formats.date_format(inicio, "F \\d\\e Y"),
+        "mes_atual": inicio.strftime("%Y-%m"),
+        "mes_anterior": adicionar_meses(inicio, -1).strftime("%Y-%m"),
+        "mes_seguinte": mes_seguinte.strftime("%Y-%m"),
+        "permite_avancar": mes_seguinte <= primeiro_dia_mes(hoje),
+    }
+    return TemplateResponse(request, "admin/gestao/relatorio_distribuicao_receita.html", context)
 
 
 def dinheiro(valor):
@@ -302,10 +336,6 @@ def receita_tem_uso_historico(receita):
     return bool(receita and receita.tem_uso_historico())
 
 
-def produto_tem_uso_historico(produto):
-    return bool(produto and produto.tem_uso_historico())
-
-
 def compra_tem_uso_historico(compra):
     if not compra or not compra.pk:
         return False
@@ -375,11 +405,6 @@ class InlineBloqueiaSePaiUsado:
 class ReceitaInlineBloqueada(InlineBloqueiaSePaiUsado):
     def pai_bloqueado(self, obj):
         return receita_tem_uso_historico(obj)
-
-
-class ProdutoInlineBloqueada(InlineBloqueiaSePaiUsado):
-    def pai_bloqueado(self, obj):
-        return produto_tem_uso_historico(obj)
 
 
 class CompraInlineBloqueada(InlineBloqueiaSePaiUsado):
@@ -1245,13 +1270,12 @@ class TipoAdicionalProdutoAdmin(ModelAdmin):
     search_fields = ["nome", "descricao"]
 
 
-class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
+class ProdutoReceitaInline(TabularInline):
     model = ProdutoReceita
     empty_message = "Este produto não possui receitas."
     autocomplete_fields = ["receita"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["receita", "quantidade", "unidade_automatica", "custo_formatado"]
-    display_fields = ["receita", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
@@ -1268,13 +1292,12 @@ class ProdutoReceitaInline(ProdutoInlineBloqueada, TabularInline):
         return dinheiro_html(obj.custo) if obj and obj.receita_id and obj.quantidade else "-"
 
 
-class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
+class ProdutoIngredienteInline(TabularInline):
     model = ProdutoIngrediente
     empty_message = "Este produto não possui ingredientes."
     autocomplete_fields = ["ingrediente"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
-    display_fields = ["ingrediente", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
@@ -1291,13 +1314,12 @@ class ProdutoIngredienteInline(ProdutoInlineBloqueada, TabularInline):
         return dinheiro_html(obj.custo) if obj and obj.ingrediente_id and obj.quantidade else "-"
 
 
-class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
+class ProdutoConsumivelInline(TabularInline):
     model = ProdutoConsumivel
     empty_message = "Este produto não possui consumíveis."
     autocomplete_fields = ["consumivel"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
     fields = ["consumivel", "quantidade", "unidade_automatica", "custo_formatado"]
-    display_fields = ["consumivel", "quantidade_com_unidade", "custo_formatado"]
 
     @admin.display(description="Unidade")
     def unidade_automatica(self, obj):
@@ -1314,13 +1336,12 @@ class ProdutoConsumivelInline(ProdutoInlineBloqueada, TabularInline):
         return dinheiro_html(obj.custo) if obj and obj.consumivel_id and obj.quantidade else "-"
 
 
-class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
+class ProdutoTrabalhoInline(TabularInline):
     model = ProdutoTrabalho
     empty_message = "Este produto não possui trabalho."
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
-    display_fields = ["profissional", "horas_formatada", "custo_formatado"]
 
     @admin.display(description="Horas")
     def horas_formatada(self, obj):
@@ -1331,13 +1352,12 @@ class ProdutoTrabalhoInline(ProdutoInlineBloqueada, TabularInline):
         return dinheiro_html(obj.custo) if obj and obj.profissional_id and obj.horas else "-"
 
 
-class ProdutoAdicionalPercentualInline(ProdutoInlineBloqueada, TabularInline):
+class ProdutoAdicionalPercentualInline(TabularInline):
     model = ProdutoAdicionalPercentual
     empty_message = "Este produto não possui adicionais."
     autocomplete_fields = ["tipo"]
     readonly_fields = ["valor_formatado"]
     fields = ["tipo", "percentual", "valor_formatado"]
-    display_fields = ["tipo", "percentual_formatado", "valor_formatado"]
 
     @admin.display(description="Percentual")
     def percentual_formatado(self, obj):
@@ -1432,74 +1452,6 @@ class ProdutoAdmin(ModelAdmin):
     class Media:
         css = {"all": ("gestao/css/produto-admin.css",)}
         js = ("gestao/js/admin-live-utils.js", "gestao/js/produto-admin.js")
-
-    def get_urls(self):
-        urls = super().get_urls()
-        custom_urls = [
-            path(
-                "<path:object_id>/copiar/",
-                self.admin_site.admin_view(self.copiar_produto_view),
-                name="gestao_produto_copiar",
-            ),
-        ]
-        return custom_urls + urls
-
-    def get_readonly_fields(self, request, obj=None):
-        readonly_fields = list(super().get_readonly_fields(request, obj))
-        if produto_tem_uso_historico(obj):
-            for field in ["ativo", "margem_lucro_percentual", "preco_venda_manual"]:
-                if field not in readonly_fields:
-                    readonly_fields.append(field)
-        return readonly_fields
-
-    def has_delete_permission(self, request, obj=None):
-        return super().has_delete_permission(request, obj)
-
-    def save_model(self, request, obj, form, change):
-        if change and produto_tem_uso_historico(obj):
-            campos_permitidos = {"nome", "descricao", "modo_preparo"}
-            campos_bloqueados = set(form.changed_data) - campos_permitidos
-            if campos_bloqueados:
-                messages.error(
-                    request,
-                    "Este produto já possui vínculos históricos. Apenas nome, descrição e modo de preparo podem ser alterados; para mudar custos ou preços, crie uma nova versão.",
-                )
-                return
-        super().save_model(request, obj, form, change)
-
-    def get_change_form_alert(self, request, obj=None):
-        if not produto_tem_uso_historico(obj):
-            return None
-        url = reverse("admin:gestao_produto_copiar", args=[obj.pk])
-        return aviso_informativo_html(
-            "Este produto já foi usado e seus custos estão protegidos.",
-            "Você ainda pode alterar nome, descrição e modo de preparo. Para mudar composição, margem ou preço, crie uma nova versão.",
-            "Criar novo produto a partir deste",
-            url,
-        )
-
-    def copiar_produto_view(self, request, object_id):
-        produto = get_object_or_404(Produto, pk=object_id)
-        copia = Produto.objects.create(
-            nome=f"Cópia de {produto.nome}",
-            descricao=produto.descricao,
-            modo_preparo=produto.modo_preparo,
-            margem_lucro_percentual=produto.margem_lucro_percentual,
-            preco_venda_manual=produto.preco_venda_manual,
-            ativo=produto.ativo,
-        )
-        for item in produto.receitas.all():
-            ProdutoReceita.objects.create(produto=copia, receita=item.receita, quantidade=item.quantidade, unidade=item.unidade)
-        for item in produto.ingredientes.all():
-            ProdutoIngrediente.objects.create(produto=copia, ingrediente=item.ingrediente, quantidade=item.quantidade, unidade=item.unidade)
-        for item in produto.consumiveis.all():
-            ProdutoConsumivel.objects.create(produto=copia, consumivel=item.consumivel, quantidade=item.quantidade, unidade=item.unidade)
-        for item in produto.trabalhos.all():
-            ProdutoTrabalho.objects.create(produto=copia, profissional=item.profissional, horas=item.horas)
-        for item in produto.adicionais.all():
-            ProdutoAdicionalPercentual.objects.create(produto=copia, tipo=item.tipo, percentual=item.percentual)
-        messages.success(request, "Um novo produto foi criado a partir da versão bloqueada.")
-        return HttpResponseRedirect(reverse("admin:gestao_produto_change", args=[copia.pk]))
 
     def _resumo_custo(self, obj, chave):
         """Renderiza um valor da cadeia de custo/preço do produto.

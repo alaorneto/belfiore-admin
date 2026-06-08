@@ -232,6 +232,18 @@ UNFOLD = {
                 ],
             },
             {
+                "title": "Relatórios",
+                "separator": True,
+                "collapsible": False,
+                "items": [
+                    {
+                        "title": "Distribuição da receita",
+                        "icon": "pie_chart",
+                        "link": reverse_lazy("gestao_relatorio_distribuicao_receita"),
+                    },
+                ],
+            },
+            {
                 "title": "Estoque",
                 "separator": True,
                 "collapsible": False,

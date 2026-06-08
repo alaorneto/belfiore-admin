@@ -14,8 +14,9 @@ from django.urls import reverse
 from django.utils import formats, timezone
 
 from .admin import CompraItemAdminForm, DecimalInput, PerdaEstoqueAdminForm, ProdutoAdmin, unidade_automatica_view
-from .services.dashboard import dashboard_context
+from .services.dashboard import dashboard_context, intervalo_mes
 from .services.estoque import detalhe_estoque, linhas_estoque, movimentos_estoque
+from .services.relatorios import distribuicao_receita_por_componente
 from .utils.formatacao import formatar_lote, formatar_numero, formatar_quantidade
 from .models import (
     ApresentacaoConsumivel,
@@ -53,6 +54,8 @@ from .models import (
     UnidadeMedida,
     Venda,
     VendaItem,
+    VendaItemAdicionalCusto,
+    VendaItemCusto,
 )
 
 categorias_migration = import_module("gestao.migrations.0001_initial")
@@ -1228,7 +1231,14 @@ class ReceitaDeleteTests(GestaoBaseTestCase):
         produto.refresh_from_db()
         self.assertEqual(produto.nome, "Produto com nome revisado")
 
-    def test_produto_historico_nao_permite_alterar_preco(self):
+    def test_produto_historico_permite_alterar_preco(self):
+        """Produto pode ser editado livremente mesmo após ser vendido/produzido.
+
+        Diferente de receita/compra/venda, o produto não fica bloqueado por
+        histórico: cada ``VendaItem`` já guarda sua própria fotografia de custo
+        (``VendaItemCusto``), então alterar preço/margem do produto depois de
+        vendido não distorce o histórico nem os relatórios.
+        """
         self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
         self.comprar_consumivel(self.caixa, "10", "10.00", "2027-01-01")
         produto = self.criar_produto()
@@ -1246,8 +1256,13 @@ class ReceitaDeleteTests(GestaoBaseTestCase):
         )
 
         produto.preco_venda_manual = Decimal("99.00")
-        with self.assertRaises(ValidationError):
-            produto.full_clean()
+        produto.margem_lucro_percentual = Decimal("60.00")
+        produto.full_clean()
+        produto.save()
+
+        produto.refresh_from_db()
+        self.assertEqual(produto.preco_venda_manual, Decimal("99.00"))
+        self.assertEqual(produto.margem_lucro_percentual, Decimal("60.00"))
 
 
 class EstoqueProducaoTests(GestaoBaseTestCase):
@@ -1793,3 +1808,290 @@ class VendaEstoqueTests(GestaoBaseTestCase):
         venda.refresh_from_db()
         self.assertTrue(venda.estoque_reservado)
         self.assertEqual(ReservaVendaProduto.objects.filter(venda_item__venda=venda).count(), 1)
+
+
+class VendaItemCustoTests(GestaoBaseTestCase):
+    def criar_produto_com_composicao_completa(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00")
+
+        produto = self.criar_produto()
+        profissional = Profissional.objects.create(nome="Cozinha", custo_hora=Decimal("30.00"))
+        ReceitaTrabalho.objects.create(
+            receita=produto.receitas.get().receita,
+            profissional=profissional,
+            horas=Decimal("0.25"),
+        )
+        ProdutoTrabalho.objects.create(produto=produto, profissional=profissional, horas=Decimal("0.50"))
+        tipo_adicional = TipoAdicionalProduto.objects.create(nome="Perdas")
+        ProdutoAdicionalPercentual.objects.create(produto=produto, tipo=tipo_adicional, percentual=Decimal("10"))
+        return produto
+
+    def criar_venda_item(self, produto, quantidade="1"):
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data="2026-03-10",
+            data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        return VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal(quantidade))
+
+    def test_venda_de_produto_congela_fotografia_de_custo_por_componente(self):
+        produto = self.criar_produto_com_composicao_completa()
+        item = self.criar_venda_item(produto)
+
+        custo = item.custo
+        self.assertIsInstance(custo, VendaItemCusto)
+        self.assertEqual(custo.custo_receitas_unitario, Decimal("8.750000"))
+        self.assertEqual(custo.custo_ingredientes_unitario, Decimal("0"))
+        self.assertEqual(custo.custo_consumiveis_unitario, Decimal("1.000000"))
+        self.assertEqual(custo.custo_trabalho_unitario, Decimal("15.000000"))
+        self.assertEqual(custo.margem_lucro_percentual, Decimal("50.00"))
+
+        adicional = custo.adicionais.get()
+        self.assertIsInstance(adicional, VendaItemAdicionalCusto)
+        self.assertEqual(adicional.tipo.nome, "Perdas")
+        self.assertEqual(adicional.percentual, Decimal("10.00"))
+        self.assertEqual(adicional.valor_unitario, Decimal("2.475000"))
+
+        self.assertEqual(custo.custo_componentes_unitario, Decimal("9.750000"))
+        self.assertEqual(custo.subtotal_pre_adicionais_unitario, Decimal("24.750000"))
+        self.assertEqual(custo.total_adicionais_unitario, Decimal("2.475000"))
+        self.assertEqual(custo.subtotal_pos_adicionais_unitario, Decimal("27.225000"))
+        self.assertEqual(custo.valor_lucro_unitario, Decimal("13.612500"))
+        self.assertEqual(custo.preco_sugerido_unitario, Decimal("40.837500"))
+
+    def test_alterar_produto_apos_venda_nao_altera_fotografia_de_custo_congelada(self):
+        produto = self.criar_produto_com_composicao_completa()
+        item = self.criar_venda_item(produto)
+        custo_componentes_original = item.custo.custo_componentes_unitario
+        preco_unitario_original = item.preco_unitario
+
+        produto.margem_lucro_percentual = Decimal("80.00")
+        produto.preco_venda_manual = Decimal("99.00")
+        produto.full_clean()
+        produto.save()
+
+        item.refresh_from_db()
+        self.assertEqual(item.custo.custo_componentes_unitario, custo_componentes_original)
+        self.assertEqual(item.custo.margem_lucro_percentual, Decimal("50.00"))
+        self.assertEqual(item.preco_unitario, preco_unitario_original)
+
+
+class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
+    """Cobre as regras de negócio do relatório "Distribuição da receita".
+
+    Usa sempre a fotografia congelada (``VendaItem.custo``) — por isso os valores
+    aqui esperados são calculados "à mão" a partir da composição do produto **no
+    momento de cada venda**, não do estado atual do produto (ver ``relatorios.py``).
+    """
+
+    MES = (date(2026, 3, 1), date(2026, 4, 1))
+
+    def criar_produto_com_dois_adicionais(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "10", "10.00")
+
+        produto = self.criar_produto()
+        profissional = Profissional.objects.create(nome="Cozinha", custo_hora=Decimal("30.00"))
+        ReceitaTrabalho.objects.create(
+            receita=produto.receitas.get().receita,
+            profissional=profissional,
+            horas=Decimal("0.25"),
+        )
+        ProdutoTrabalho.objects.create(produto=produto, profissional=profissional, horas=Decimal("0.50"))
+        self.tipo_perdas = TipoAdicionalProduto.objects.create(nome="Perdas")
+        self.tipo_entrega = TipoAdicionalProduto.objects.create(nome="Taxa de entrega")
+        ProdutoAdicionalPercentual.objects.create(produto=produto, tipo=self.tipo_perdas, percentual=Decimal("10"))
+        ProdutoAdicionalPercentual.objects.create(produto=produto, tipo=self.tipo_entrega, percentual=Decimal("5"))
+        return produto
+
+    def criar_venda(self, produto, quantidade="1", data="2026-03-10", desconto_percentual="0"):
+        venda = Venda.objects.create(
+            cliente=self.cliente,
+            data=as_date(data),
+            data_entrega=as_date(data),
+            forma_pagamento=FormaPagamento.PIX,
+            desconto_percentual=Decimal(desconto_percentual),
+        )
+        item = VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal(quantidade))
+        return venda, item
+
+    def relatorio_do_mes(self):
+        inicio, fim = self.MES
+        return distribuicao_receita_por_componente(inicio, fim)
+
+    def valores_por_nome(self, relatorio):
+        return {componente["nome"]: componente["valor"] for componente in relatorio["componentes"]}
+
+    # 1. Conta de cada categoria e fechamento da soma com o total recebido.
+    def test_relatorio_detalha_cada_categoria_e_a_soma_fecha_com_o_total_recebido(self):
+        produto = self.criar_produto_com_dois_adicionais()
+        self.criar_venda(produto)
+        self.criar_venda(produto)
+
+        relatorio = self.relatorio_do_mes()
+        valores = self.valores_por_nome(relatorio)
+
+        # Cada item contribui: receitas 8,75 / ingredientes 0 / consumíveis 1,00 /
+        # trabalho 15,00 / adicional "Perdas" (10% de 24,75) 2,475 / adicional
+        # "Taxa de entrega" (5% de 24,75) 1,2375 — duas vendas dobram cada valor.
+        self.assertEqual(valores["Receitas (massas e preparos)"], Decimal("17.500000"))
+        self.assertEqual(valores["Ingredientes"], Decimal("0"))
+        self.assertEqual(valores["Consumíveis"], Decimal("2.000000"))
+        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("30.000000"))
+        self.assertEqual(valores["Adicional — Perdas"], Decimal("4.950000"))
+        self.assertEqual(valores["Adicional — Taxa de entrega"], Decimal("2.475000"))
+        # Lucro residual = total recebido (2 × preço sugerido 42,69375) menos os
+        # componentes categorizados — coincide com a soma das margens unitárias.
+        self.assertEqual(valores["Lucro"], Decimal("28.462500"))
+
+        self.assertEqual(relatorio["total_receita"], Decimal("85.387500"))
+        self.assertEqual(relatorio["quantidade_itens"], 2)
+
+        soma_categorias = sum(relatorio["componentes"][i]["valor"] for i in range(len(relatorio["componentes"])))
+        self.assertEqual(soma_categorias, relatorio["total_receita"])
+
+        soma_percentuais = sum((c["percentual"] for c in relatorio["componentes"]), Decimal("0"))
+        self.assertAlmostEqual(float(soma_percentuais), 100.0, places=6)
+
+    # 2. e 3. Editar o produto após a venda não altera o histórico; vendas novas
+    # refletem os novos valores; coexistência de composições diferentes no relatório.
+    def test_editar_produto_preserva_historico_e_novas_vendas_refletem_a_nova_composicao(self):
+        produto = self.criar_produto_com_dois_adicionais()
+        venda_antiga, item_antigo = self.criar_venda(produto, data="2026-03-05")
+
+        relatorio_antes = self.relatorio_do_mes()
+        valores_antes = self.valores_por_nome(relatorio_antes)
+
+        # Altera trabalho, margem e o percentual de um dos adicionais do produto.
+        trabalho = produto.trabalhos.get()
+        trabalho.horas = Decimal("1.00")
+        trabalho.full_clean()
+        trabalho.save()
+
+        produto.margem_lucro_percentual = Decimal("80.00")
+        produto.full_clean()
+        produto.save()
+
+        adicional_perdas = produto.adicionais.get(tipo=self.tipo_perdas)
+        adicional_perdas.percentual = Decimal("20.00")
+        adicional_perdas.full_clean()
+        adicional_perdas.save()
+
+        # O item/relatório da venda antiga não se mexem: a fotografia ficou congelada.
+        item_antigo.refresh_from_db()
+        self.assertEqual(item_antigo.custo.custo_trabalho_unitario, Decimal("15.000000"))
+        self.assertEqual(item_antigo.custo.margem_lucro_percentual, Decimal("50.00"))
+        self.assertEqual(
+            item_antigo.custo.adicionais.get(tipo=self.tipo_perdas).percentual, Decimal("10.00")
+        )
+        self.assertEqual(item_antigo.preco_unitario, Decimal("42.693750"))
+
+        relatorio_depois_sem_venda_nova = self.relatorio_do_mes()
+        self.assertEqual(self.valores_por_nome(relatorio_depois_sem_venda_nova), valores_antes)
+        self.assertEqual(relatorio_depois_sem_venda_nova["total_receita"], relatorio_antes["total_receita"])
+        self.assertEqual(relatorio_depois_sem_venda_nova["lucro"], relatorio_antes["lucro"])
+
+        # Uma venda nova, no mesmo mês, com o produto já editado.
+        venda_nova, item_novo = self.criar_venda(produto, data="2026-03-20")
+
+        # A fotografia da venda nova reflete a composição já editada.
+        self.assertEqual(item_novo.custo.custo_trabalho_unitario, Decimal("30.000000"))
+        self.assertEqual(item_novo.custo.margem_lucro_percentual, Decimal("80.00"))
+        self.assertEqual(
+            item_novo.custo.adicionais.get(tipo=self.tipo_perdas).percentual, Decimal("20.00")
+        )
+        self.assertEqual(item_novo.preco_unitario, Decimal("89.437500"))
+
+        # No relatório do mês, as duas composições coexistem: o total de cada
+        # categoria é a soma da fotografia antiga (congelada) com a nova.
+        relatorio_final = self.relatorio_do_mes()
+        valores_final = self.valores_por_nome(relatorio_final)
+        self.assertEqual(relatorio_final["quantidade_itens"], 2)
+        self.assertEqual(valores_final["Trabalho (mão de obra)"], Decimal("45.000000"))  # 15,00 + 30,00
+        self.assertEqual(valores_final["Adicional — Perdas"], Decimal("10.425000"))  # 2,475 + 7,95
+        self.assertEqual(valores_final["Adicional — Taxa de entrega"], Decimal("3.225000"))  # 1,2375 + 1,9875
+        self.assertEqual(relatorio_final["total_receita"], Decimal("132.131250"))  # 42,69375 + 89,4375
+        self.assertEqual(relatorio_final["lucro"], Decimal("53.981250"))  # 14,23125 + 39,75
+
+        soma_categorias = sum(c["valor"] for c in relatorio_final["componentes"])
+        self.assertEqual(soma_categorias, relatorio_final["total_receita"])
+
+    # 4a. Desconto e preço manual: o desvio recai inteiramente sobre o lucro residual.
+    def test_desconto_e_preco_manual_caem_no_lucro_residual_e_a_soma_continua_fechando(self):
+        produto = self.criar_produto_com_dois_adicionais()
+        produto.preco_venda_manual = Decimal("100.00")
+        produto.full_clean()
+        produto.save()
+
+        venda, item = self.criar_venda(produto, desconto_percentual="10")
+
+        # Preço cobrado é o manual (não o sugerido); o item ainda congela a
+        # composição de custo normalmente — base para o cálculo dos componentes.
+        self.assertEqual(item.preco_unitario, Decimal("100.000000"))
+        self.assertEqual(venda.subtotal, Decimal("100.000000"))
+        self.assertEqual(venda.valor_desconto, Decimal("10.000000"))
+        self.assertEqual(venda.total, Decimal("90.000000"))
+
+        relatorio = self.relatorio_do_mes()
+        valores = self.valores_por_nome(relatorio)
+
+        # Os componentes de custo continuam vindo da fotografia (independem do
+        # preço cobrado/desconto): 8,75 + 0 + 1,00 + 15,00 + 2,475 + 1,2375 = 28,4625.
+        total_categorizado = (
+            valores["Receitas (massas e preparos)"]
+            + valores["Ingredientes"]
+            + valores["Consumíveis"]
+            + valores["Trabalho (mão de obra)"]
+            + valores["Adicional — Perdas"]
+            + valores["Adicional — Taxa de entrega"]
+        )
+        self.assertEqual(total_categorizado, Decimal("28.462500"))
+
+        self.assertEqual(relatorio["total_receita"], Decimal("90.000000"))
+        # Todo o desvio entre o preço efetivo (manual, com desconto) e a cadeia
+        # de custo+margem teórica recai sobre o lucro residual.
+        self.assertEqual(relatorio["lucro"], Decimal("61.537500"))
+        self.assertEqual(valores["Lucro"], relatorio["lucro"])
+
+        soma_categorias = sum(c["valor"] for c in relatorio["componentes"])
+        self.assertEqual(soma_categorias, relatorio["total_receita"])
+
+    # 4b. Quantidade > 1: cada componente escala proporcionalmente à quantidade.
+    def test_venda_com_quantidade_maior_que_um_multiplica_cada_componente(self):
+        produto = self.criar_produto_com_dois_adicionais()
+        self.criar_venda(produto, quantidade="3")
+
+        relatorio = self.relatorio_do_mes()
+        valores = self.valores_por_nome(relatorio)
+
+        self.assertEqual(valores["Receitas (massas e preparos)"], Decimal("26.250000"))  # 8,75 × 3
+        self.assertEqual(valores["Ingredientes"], Decimal("0"))
+        self.assertEqual(valores["Consumíveis"], Decimal("3.000000"))  # 1,00 × 3
+        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("45.000000"))  # 15,00 × 3
+        self.assertEqual(valores["Adicional — Perdas"], Decimal("7.425000"))  # 2,475 × 3
+        self.assertEqual(valores["Adicional — Taxa de entrega"], Decimal("3.712500"))  # 1,2375 × 3
+
+        self.assertEqual(relatorio["total_receita"], Decimal("128.081250"))  # 42,69375 × 3
+        self.assertEqual(relatorio["lucro"], Decimal("42.693750"))  # 14,23125 × 3
+
+        soma_categorias = sum(c["valor"] for c in relatorio["componentes"])
+        self.assertEqual(soma_categorias, relatorio["total_receita"])
+
+    # 4c. Filtro por mês: vendas fora do período consultado não entram no relatório.
+    def test_filtro_por_mes_ignora_vendas_de_outros_meses(self):
+        produto = self.criar_produto_com_dois_adicionais()
+        self.criar_venda(produto, data="2026-03-15")
+        self.criar_venda(produto, quantidade="5", data="2026-04-02")
+        self.criar_venda(produto, quantidade="7", data="2026-02-20")
+
+        relatorio = self.relatorio_do_mes()
+
+        self.assertEqual(relatorio["quantidade_itens"], 1)
+        self.assertEqual(relatorio["total_receita"], Decimal("42.693750"))
+
+        inicio_abril, fim_abril = intervalo_mes(date(2026, 4, 1))
+        relatorio_abril = distribuicao_receita_por_componente(inicio_abril, fim_abril)
+        self.assertEqual(relatorio_abril["quantidade_itens"], 1)
+        self.assertEqual(relatorio_abril["total_receita"], Decimal("213.468750"))  # 42,69375 × 5

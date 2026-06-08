@@ -22,11 +22,13 @@ from gestao.admin import (
     detalhe_estoque_view,
     painel_estoque_view,
     perda_lote_info_view,
+    relatorio_distribuicao_receita_view,
     unidade_automatica_view,
 )
 
 urlpatterns = [
     path('admin/', admin.site.admin_view(dashboard_view), name='gestao_dashboard'),
+    path('admin/gestao/relatorios/distribuicao-receita/', admin.site.admin_view(relatorio_distribuicao_receita_view), name='gestao_relatorio_distribuicao_receita'),
     path('admin/gestao/estoque/', admin.site.admin_view(painel_estoque_view), name='gestao_estoque_painel'),
     path('admin/gestao/estoque/<str:tipo>/<int:pk>/', admin.site.admin_view(detalhe_estoque_view), name='gestao_estoque_detalhe'),
     path('admin/gestao/unidade/<str:tipo>/<int:pk>/', admin.site.admin_view(unidade_automatica_view), name='gestao_unidade_automatica'),

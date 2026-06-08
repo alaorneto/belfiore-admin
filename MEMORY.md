@@ -33,6 +33,9 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   como dashboard, painel de estoque, cópia de receita/produto, ações de venda).
 - `gestao/services/dashboard.py` — monta o contexto do painel inicial.
 - `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque.
+- `gestao/services/relatorios.py` — relatórios da seção "Relatórios" do menu (ex.:
+  distribuição da receita por componente de custo), todos lendo da fotografia congelada
+  de custo da venda (`VendaItemCusto`), não do custo atual do produto.
 - `gestao/utils/formatacao.py` — formatação pt-BR (dinheiro, quantidade+unidade, datas, CPF/telefone).
 - `gestao/unfold_filters.py` — filtros customizados do admin.
 - `gestao/static/gestao/css/design-tokens.css` — **sistema de layout centralizado**: todos os
@@ -44,7 +47,12 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 - `gestao/static/gestao/js/*.js` — cálculo "ao vivo" nos formulários (receita, produto, venda, perda).
 - `gestao/tests.py` — suíte de testes (≈95 testes; cobre precificação, estoque, admin, dashboard).
 - `gestao/migrations/0001_initial.py` — inclui categorias iniciais (seed).
-- `docs/` — `plano_testes_sistema.md`, `roteiro_qa_fluxo_completo.md`.
+- `docs/` — `plano_testes_sistema.md`, `roteiro_qa_fluxo_completo.md`,
+  `agente_analia.md` (charter/"alma" do agente **Anália** — assistente das sócias via
+  Telegram/WhatsApp que opera o admin; se regras de negócio/fluxo mudarem, atualizar as
+  seções 7–9 desse doc também) e `skill_operar_sistema.md` (skill operacional da Anália —
+  acesso por variáveis de ambiente `BELFIORE_ADMIN_*`, fluxo tela a tela de cada cadastro,
+  regras de validade média e apresentação "Granel", consultas; manter §2–§9 alinhadas ao código).
 - `ops/backup/` — rotina de backup do banco em produção (script + units systemd + README).
 
 ## Modelo de domínio (fluxo)
@@ -81,10 +89,12 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `converter_quantidade()` converte; itens só aceitam apresentações de dimensões
   compatíveis. A unidade base de um item é sempre a menor da sua dimensão.
 - **Imutabilidade por histórico**: registros que já alimentaram o histórico ficam
-  **congelados** para preservar saldo/custo. Procurar por `tem_uso_historico()` (Receita,
-  Produto), `compra_tem_uso_historico`, `venda_tem_uso_historico`, e os flags
+  **congelados** para preservar saldo/custo. Procurar por `tem_uso_historico()` (Receita),
+  `compra_tem_uso_historico`, `venda_tem_uso_historico`, e os flags
   `estoque_processado` / `estoque_reservado` / `processada`. No admin isso vira campos
   readonly + exclusão bloqueada com aviso; para mudar, usa-se "criar nova versão" (cópia).
+  ⚠️ **`Produto` é exceção**: pode ser editado livremente mesmo após ser vendido/produzido
+  (sem `tem_uso_historico()`/trava/cópia) — ver "Fotografia de custo da venda" abaixo.
 - **Decimais sempre quantizados**: `quantizar_quantidade` (3 casas) e `quantizar_dinheiro`
   (6 casas). Nunca usar float para dinheiro/quantidade.
 - **FEFO** no consumo: `debitar_lotes()` / `validar_lotes_suficientes()` consideram só lotes
@@ -92,6 +102,18 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 - **Apresentações usadas em compra são imutáveis** (e não excluíveis): cria-se uma nova.
 - **`VendaItem.preco_unitario`** é sempre fixado pelo `preco_venda` atual do produto ao
   salvar (campo não editável no admin); a venda "congela" ao reservar estoque.
+- **Fotografia de custo da venda** (`VendaItemCusto`/`VendaItemAdicionalCusto`, criadas em
+  `VendaItem._congelar_custo()` a cada save, junto com a fixação do `preco_unitario`):
+  como `Produto` pode ser editado livremente mesmo depois de vendido (ver acima), cada
+  `VendaItem` guarda sua própria "foto" da composição de custo do produto naquele momento
+  — `custo_receitas_unitario`/`custo_ingredientes_unitario`/`custo_consumiveis_unitario`/
+  `custo_trabalho_unitario` + um `VendaItemAdicionalCusto` por adicional percentual (com
+  `percentual` e `valor_unitario` da época). Reproduz a mesma cadeia de precificação do
+  produto via `@property` (`custo_componentes_unitario` → `subtotal_pre_adicionais_unitario`
+  → `+ total_adicionais_unitario` → `subtotal_pos_adicionais_unitario` →
+  `+ valor_lucro_unitario` → `preco_sugerido_unitario`). É o que torna o relatório
+  "Distribuição da receita" (`services/relatorios.py`) e o painel (`vendas_no_periodo`)
+  historicamente corretos — sem ela, editar um produto mudaria o "custo" de vendas antigas.
 - Mixins-chave em `models.py`: `TimeStampedModel`, `ValidatedSaveMixin` (roda `full_clean`
   em todo save), `ComponenteComCustoMixin` (custo/quantidade dos vínculos receita/produto),
   `ItemPrecificavel` (base de Ingrediente/Consumivel), `LoteEstoqueModel`.
@@ -240,6 +262,36 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (produto editável + fotografia de custo da venda + relatório): `Produto`
+  deixou de ser imutável por histórico — removidos `tem_uso_historico()`, a checagem em
+  `clean()`, a trava nos 5 modelos de vínculo (`Produto*`), `ProdutoInlineBloqueada`,
+  `get_readonly_fields`/`save_model`/`get_change_form_alert`/`copiar_produto_view` do
+  `ProdutoAdmin`. Em troca, `VendaItem.save()` agora também congela uma **fotografia da
+  composição de custo do produto** em `VendaItemCusto`/`VendaItemAdicionalCusto` (uma por
+  item de venda; ver "Fotografia de custo da venda" em "Regras de negócio"), via
+  `_congelar_custo()` — migração `0004` cria os modelos e `0005` faz o backfill retroativo
+  (chamando `_congelar_custo()` em todo `VendaItem` existente, já que até então produto
+  imutável ⇒ estado atual == estado histórico). `vendas_no_periodo` (painel) passou a usar
+  `item.custo.subtotal_pos_adicionais_unitario` em vez de `produto.subtotal_pos_adicionais`,
+  tornando custo/lucro do painel historicamente corretos. Criada a seção **"Relatórios"**
+  no menu (`UNFOLD["SIDEBAR"]`) com o relatório **"Distribuição da receita"**
+  (`services/relatorios.py` + `relatorio_distribuicao_receita_view` em `admin.py`,
+  template `relatorio_distribuicao_receita.html`): por mês (`?mes=AAAA-MM`), mostra para
+  onde foi cada real recebido — `Venda.total` somado por venda, **já líquido de desconto**
+  (mesmo critério de `vendas_no_periodo` do painel; um `total_receita` somando
+  `VendaItem.total` ficaria bruto e destoaria do caixa de fato recebido) —, repartido entre
+  receitas/preparos, ingredientes, consumíveis, trabalho e cada adicional (na proporção real
+  de cada item vendido, vinda da fotografia `VendaItem.custo`). O **lucro entra como
+  resíduo** (receita total menos os componentes categorizados), o que garante que a soma
+  sempre feche e faz qualquer desconto/preço manual recair inteiramente sobre a margem —
+  como acontece na prática. Suíte: 103 testes passando (8 novos: 2 de `VendaItemCusto`
+  congelando/preservando a composição de custo, 1 de produto editável pós-venda —
+  substituiu `test_produto_historico_nao_permite_alterar_preco` —, e a classe
+  `RelatorioDistribuicaoReceitaTests` com 5 testes do comportamento financeiro do relatório:
+  conferência de cada categoria com fechamento da soma, preservação do histórico após editar
+  o produto + coexistência de vendas com composições diferentes no mesmo relatório, desconto
+  e preço manual caindo no lucro residual, quantidade > 1 escalando cada componente, e
+  filtro por mês).
 - **2026-06** (layout, rodada 4 — sistema centralizado): criado **`design-tokens.css`**
   (registrado em `UNFOLD["STYLES"]`, global) como fonte única de tokens `--belf-*` (cores
   claro/escuro, espaçamento, raio, larguras numéricas, links, botões) + componentes base

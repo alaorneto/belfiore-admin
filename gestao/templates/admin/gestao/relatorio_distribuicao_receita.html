@@ -1,0 +1,53 @@
+{% extends "admin/base_site.html" %}
+{% load static unfold %}
+
+{% block content %}
+<div class="dashboard-page">
+    <div class="flex items-center justify-between gap-4 flex-wrap">
+        <div>
+            <h2 class="font-semibold text-lg text-font-important-light dark:text-font-important-dark">{{ periodo|capfirst }}</h2>
+            <p class="mt-1 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+                Para onde foi cada real recebido em vendas no período, repartido entre os componentes de
+                custo do produto (na proporção em que efetivamente compuseram o preço de cada item) — o
+                lucro entra como o que sobra depois de descontar os demais componentes.
+            </p>
+        </div>
+        <div class="flex items-center gap-2">
+            {% component "unfold/components/button.html" with href="?mes="|add:mes_anterior variant="default" icon="chevron_left" size="sm" %}Mês anterior{% endcomponent %}
+            {% if permite_avancar %}
+                {% component "unfold/components/button.html" with href="?mes="|add:mes_seguinte variant="default" icon="chevron_right" size="sm" %}Próximo mês{% endcomponent %}
+            {% else %}
+                {% component "unfold/components/button.html" with variant="default" icon="chevron_right" size="sm" attrs="disabled" %}Próximo mês{% endcomponent %}
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="grid gap-4 mt-6 md:grid-cols-3">
+        {% component "unfold/components/card.html" with icon="point_of_sale" icon_class="text-primary-600 dark:text-primary-500" %}
+            <h2 class="font-medium text-font-subtle-light text-sm dark:text-font-subtle-dark">Receita recebida no período</h2>
+            <p class="mt-3 font-semibold text-2xl text-font-important-light tabular-nums dark:text-font-important-dark">{{ relatorio.total_receita_formatada }}</p>
+            <p class="mt-2 text-sm text-font-subtle-light dark:text-font-subtle-dark">{{ relatorio.quantidade_itens }} item(ns) de venda não cancelados</p>
+        {% endcomponent %}
+
+        {% component "unfold/components/card.html" with icon="trending_up" icon_class="text-primary-600 dark:text-primary-500" %}
+            <h2 class="font-medium text-font-subtle-light text-sm dark:text-font-subtle-dark">Lucro (resíduo)</h2>
+            <p class="mt-3 font-semibold text-2xl text-font-important-light tabular-nums dark:text-font-important-dark">{{ relatorio.lucro_formatado }}</p>
+            <p class="mt-2 text-sm text-font-subtle-light dark:text-font-subtle-dark">{{ relatorio.lucro_percentual_formatado }} da receita do período</p>
+        {% endcomponent %}
+
+        {% component "unfold/components/card.html" with icon="info" icon_class="text-primary-600 dark:text-primary-500" %}
+            <h2 class="font-medium text-font-subtle-light text-sm dark:text-font-subtle-dark">Sobre os valores</h2>
+            <p class="mt-3 text-sm text-font-subtle-light dark:text-font-subtle-dark">
+                Calculados a partir da fotografia de custo congelada em cada venda — refletem o produto
+                como ele era no momento da venda, mesmo que tenha sido editado depois.
+            </p>
+        {% endcomponent %}
+    </div>
+
+    <div class="grid gap-4 mt-6">
+        {% component "unfold/components/card.html" with title="Distribuição por componente" %}
+            {% component "unfold/components/table.html" with table=tabela card_included=1 striped=1 %}{% endcomponent %}
+        {% endcomponent %}
+    </div>
+</div>
+{% endblock %}
