@@ -351,10 +351,20 @@ class ApresentacaoItem(TimeStampedModel):
 
     item_field_name = None
 
-    nome = models.CharField(max_length=120)
-    quantidade = models.DecimalField(max_digits=12, decimal_places=3)
+    nome = models.CharField(
+        max_length=120,
+        help_text="Como vocês reconhecem essa embalagem na hora da compra. Ex.: \"pacote 1 kg\", \"caixa 100 un\".",
+    )
+    quantidade = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        help_text="Quanto vem dentro dessa embalagem, na unidade ao lado. Ex.: 1000 para um pacote de 1 kg em gramas.",
+    )
     unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices)
-    ativo = models.BooleanField(default=True)
+    ativo = models.BooleanField(
+        default=True,
+        help_text="Desmarque para deixar de oferecer esta forma de compra nas próximas compras, sem apagar o histórico.",
+    )
 
     class Meta:
         abstract = True
@@ -381,8 +391,9 @@ class ApresentacaoItem(TimeStampedModel):
         super().clean()
         if self.usada_em_compra() and self.campos_protegidos_alterados():
             raise ValidationError(
-                "Esta apresentação já foi utilizada em compras e não pode ser alterada. "
-                "Cadastre uma nova apresentação para este item."
+                "Esta forma de compra já foi usada numa compra e não pode mais mudar — isso "
+                "bagunçaria as quantidades e custos já registrados no estoque. Cadastre uma nova "
+                "forma de compra para este item (pode ter o mesmo nome)."
             )
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         if self.item_id:
@@ -401,7 +412,9 @@ class ApresentacaoItem(TimeStampedModel):
     def delete(self, *args, **kwargs):
         if self.usada_em_compra():
             raise ProtectedError(
-                "Esta apresentação já foi utilizada em compras e não pode ser excluída.",
+                "Esta forma de compra já foi usada numa compra e não pode ser excluída — isso "
+                "preservaria o histórico de estoque e custos. Se não for mais comprar assim, "
+                "desmarque \"Ativo\" para escondê-la das próximas compras.",
                 [self],
             )
         item = self.item
@@ -437,8 +450,8 @@ class ApresentacaoIngrediente(ApresentacaoItem):
     class Meta:
         ordering = ["ingrediente__nome", "nome"]
         unique_together = ["ingrediente", "nome"]
-        verbose_name = "apresentação de ingrediente"
-        verbose_name_plural = "apresentações de ingredientes"
+        verbose_name = "forma de compra do ingrediente"
+        verbose_name_plural = "formas de compra do ingrediente"
 
 
 class Consumivel(ItemPrecificavel):
@@ -463,8 +476,8 @@ class ApresentacaoConsumivel(ApresentacaoItem):
     class Meta:
         ordering = ["consumivel__nome", "nome"]
         unique_together = ["consumivel", "nome"]
-        verbose_name = "apresentação de consumível"
-        verbose_name_plural = "apresentações de consumíveis"
+        verbose_name = "forma de compra do consumível"
+        verbose_name_plural = "formas de compra do consumível"
 
 
 class Compra(TimeStampedModel):
@@ -505,7 +518,7 @@ class CompraItem(TimeStampedModel):
     compra = models.ForeignKey(Compra, on_delete=models.CASCADE, related_name="itens")
     ingrediente_apresentacao = models.ForeignKey(
         ApresentacaoIngrediente,
-        verbose_name="apresentação do ingrediente",
+        verbose_name="forma de compra do ingrediente",
         null=True,
         blank=True,
         on_delete=models.PROTECT,
@@ -513,7 +526,7 @@ class CompraItem(TimeStampedModel):
     )
     consumivel_apresentacao = models.ForeignKey(
         ApresentacaoConsumivel,
-        verbose_name="apresentação do consumível",
+        verbose_name="forma de compra do consumível",
         null=True,
         blank=True,
         on_delete=models.PROTECT,
@@ -546,12 +559,18 @@ class CompraItem(TimeStampedModel):
     def clean(self):
         super().clean()
         if bool(self.ingrediente_apresentacao) == bool(self.consumivel_apresentacao):
-            raise ValidationError("Informe exatamente uma apresentação de ingrediente ou de consumível.")
+            raise ValidationError(
+                "Escolha o item desta linha: marque se é ingrediente ou consumível e selecione a "
+                "forma de compra correspondente (ex.: \"farinha — pacote 1 kg\")."
+            )
         if self.pk:
             compra_item_anterior = CompraItem.objects.get(pk=self.pk)
             apresentacao_anterior = compra_item_anterior.apresentacao
             if apresentacao_anterior != self.apresentacao:
-                raise ValidationError("Não altere o item de uma compra já cadastrada. Exclua e crie outro item.")
+                raise ValidationError(
+                    "O item de uma linha de compra já salva não pode trocar — isso preservaria o "
+                    "controle de estoque e custo. Exclua esta linha e crie outra com o item certo."
+                )
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
         validar_nao_negativo(self.preco_unitario, "preco_unitario", "O preço não pode ser negativo.")
         if self.ingrediente_apresentacao and not self.data_validade:
@@ -670,7 +689,12 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
     """
 
     nome = models.CharField(max_length=150, unique=True)
-    rendimento_quantidade = models.DecimalField(max_digits=12, decimal_places=3)
+    rendimento_quantidade = models.DecimalField(
+        "quanto rende",
+        max_digits=12,
+        decimal_places=3,
+        help_text="Quanto esta receita produz de uma vez, na unidade ao lado. Ex.: 1000 g de massa, 12 un de pão.",
+    )
     rendimento_unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices)
     modo_preparo = models.TextField(blank=True)
 
@@ -681,7 +705,7 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
 
     def clean(self):
         super().clean()
-        validar_positivo(self.rendimento_quantidade, "rendimento_quantidade", "O rendimento deve ser maior que zero.")
+        validar_positivo(self.rendimento_quantidade, "rendimento_quantidade", "Quanto a receita rende deve ser maior que zero.")
         if self.pk and self.tem_uso_historico():
             original = Receita.objects.get(pk=self.pk)
             if (
@@ -689,7 +713,9 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
                 or original.rendimento_unidade != self.rendimento_unidade
             ):
                 raise ValidationError(
-                    "Esta receita já possui vínculos históricos e rendimento/custos não podem ser alterados. Crie uma nova receita a partir dela."
+                    "Esta receita já foi usada em produções e o quanto ela rende não pode mais mudar — "
+                    "isso preservaria os custos e lotes já registrados. Use o botão \"Criar nova receita "
+                    "a partir desta\", no topo da página, para fazer uma nova versão com o valor certo."
                 )
 
     def tem_uso_historico(self):
@@ -778,20 +804,24 @@ class ReceitaReceita(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedMod
     unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices, default=UnidadeMedida.GRAMA)
 
     class Meta:
-        verbose_name = "receita componente"
-        verbose_name_plural = "receitas componentes"
+        verbose_name = "receita usada como ingrediente"
+        verbose_name_plural = "receitas usadas como ingrediente"
         unique_together = ["receita", "receita_base"]
 
     def clean(self):
         super().clean()
         # Receitas com histórico (já produzidas/consumidas) não podem ter composição alterada.
         if self.receita_id and self.receita.tem_uso_historico():
-            raise ValidationError("Esta receita já possui vínculos históricos e seus componentes não podem ser alterados.")
+            raise ValidationError(
+                "Esta receita já foi usada em produções e os itens que a compõem não podem mais "
+                "mudar. Use \"Criar nova receita a partir desta\", no topo da página, para fazer "
+                "uma nova versão com a composição certa."
+            )
         if self.receita_base_id:
             self.unidade = self.receita_base.rendimento_unidade
-        # Impede recursão direta (uma receita não pode ser componente de si mesma).
+        # Impede recursão direta (uma receita não pode ser usada como ingrediente de si mesma).
         if self.receita_id and self.receita_base_id and self.receita_id == self.receita_base_id:
-            raise ValidationError({"receita_base": "A receita não pode usar ela mesma como componente."})
+            raise ValidationError({"receita_base": "A receita não pode usar ela mesma como ingrediente."})
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
 
     def __str__(self):
@@ -817,7 +847,11 @@ class ReceitaIngrediente(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampe
     def clean(self):
         super().clean()
         if self.receita_id and self.receita.tem_uso_historico():
-            raise ValidationError("Esta receita já possui vínculos históricos e seus ingredientes não podem ser alterados.")
+            raise ValidationError(
+                "Esta receita já foi usada em produções e os ingredientes não podem mais mudar. "
+                "Use \"Criar nova receita a partir desta\", no topo da página, para fazer uma "
+                "nova versão com os ingredientes certos."
+            )
         if self.ingrediente_id:
             self.unidade = self.ingrediente.unidade
         validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
@@ -846,8 +880,8 @@ class ReceitaTrabalho(ValidatedSaveMixin, TimeStampedModel):
     horas = models.DecimalField(max_digits=8, decimal_places=2)
 
     class Meta:
-        verbose_name = "trabalho da receita"
-        verbose_name_plural = "trabalhos da receita"
+        verbose_name = "mão de obra da receita"
+        verbose_name_plural = "mão de obra da receita"
 
     @property
     def custo(self):
@@ -856,7 +890,11 @@ class ReceitaTrabalho(ValidatedSaveMixin, TimeStampedModel):
     def clean(self):
         super().clean()
         if self.receita_id and self.receita.tem_uso_historico():
-            raise ValidationError("Esta receita já possui vínculos históricos e seus trabalhos não podem ser alterados.")
+            raise ValidationError(
+                "Esta receita já foi usada em produções e a mão de obra não pode mais mudar. "
+                "Use \"Criar nova receita a partir desta\", no topo da página, para fazer uma "
+                "nova versão com os valores certos."
+            )
         validar_positivo(self.horas, "horas", "As horas devem ser maiores que zero.")
 
     def __str__(self):
@@ -1076,8 +1114,8 @@ class ProdutoTrabalho(ValidatedSaveMixin, TimeStampedModel):
     horas = models.DecimalField(max_digits=8, decimal_places=2)
 
     class Meta:
-        verbose_name = "trabalho do produto"
-        verbose_name_plural = "trabalhos do produto"
+        verbose_name = "mão de obra do produto"
+        verbose_name_plural = "mão de obra do produto"
 
     @property
     def custo(self):

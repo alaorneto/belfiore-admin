@@ -262,6 +262,40 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (usabilidade dos cadastros — terminologia, ajuda contextual e mensagens):
+  a partir de uma análise de usabilidade dos fluxos de Receitas/Compras/Apresentações
+  (sócias acham os cadastros complicados), revisão de **terminologia visível** para
+  linguagem de quem cozinha/vende — sem renomear identificadores Python/migrações
+  estruturais, só `verbose_name`/`help_text`/labels/mensagens (gera migração `0006`):
+  "apresentação" → **"forma de compra"** (`verbose_name` de `ApresentacaoIngrediente`/
+  `ApresentacaoConsumivel` + `help_text` com exemplos em `nome`/`quantidade`/`ativo` de
+  `ApresentacaoItem`; campos Python e URLs continuam `apresentacao*`/`presentacao*`),
+  "rendimento" → **"quanto rende"** (`verbose_name`/`help_text` de
+  `Receita.rendimento_quantidade`), "receita componente" → **"receita usada como
+  ingrediente"** (`ReceitaReceita.Meta`), "trabalho" → **"mão de obra"**
+  (`ReceitaTrabalho`/`ProdutoTrabalho.Meta`, `empty_message` dos inlines), "Custo
+  componentes" → "Custo dos itens (receitas, ingredientes, consumíveis)" no `ProdutoAdmin`,
+  "Apresentações" → "Formas de compra" no `ItemPrecificavelAdmin`. Acrescentados **avisos
+  `.belf-notice`** (via `aviso_informativo_html`/`get_change_form_alert`, exibidos quando
+  `obj is None`, isto é, no formulário de **adição**) explicando ordem/pré-requisitos:
+  "Como montar uma receita" (`ReceitaAdmin`), "Antes de lançar uma compra" (`CompraAdmin`),
+  "Como montar um produto" (`ProdutoAdmin` — não tinha `get_change_form_alert` antes). Novo
+  aviso em `ItemPrecificavelAdmin.get_change_form_alert` ("Cadastre uma forma de compra
+  para poder lançar compras deste item") quando o ingrediente/consumível não tem nenhuma
+  forma de compra **ativa** — sinaliza o pré-requisito no exato momento em que falta
+  (cobre Ingrediente e Consumível, que herdam do mixin). Todas as **mensagens de bloqueio
+  por histórico** (`ApresentacaoItem.clean/delete`, `Receita`/`ReceitaReceita`/
+  `ReceitaIngrediente`/`ReceitaTrabalho.clean`, `CompraItem.clean`,
+  `CompraAdmin`/`ReceitaAdmin.save_model`/`get_change_form_alert`) foram reescritas em
+  linguagem leiga com **"o que fazer agora"** (ex.: "...não pode mais mudar — use o botão
+  'Criar nova receita a partir desta'"; "...não pode ser excluída — desmarque 'Ativo' para
+  escondê-la"). Suíte: **121 testes** (18 novos: `TerminologiaELinguagemTests` cobre
+  `verbose_name`/`help_text`/mensagens novas via `ValidationError`/`ProtectedError`,
+  `AvisosContextuaisAdminTests` cobre os avisos `.belf-notice` nos formulários via cliente
+  admin). Itens de maior esforço identificados na análise (ficha técnica única unindo
+  receita/produto, modos guiados com checklist, unificar o campo artificial "Tipo do
+  item" de `CompraItemAdminForm`) foram **deliberadamente adiados** — ver relatório de
+  usabilidade da conversa para retomar se fizer sentido.
 - **2026-06** (produto editável + fotografia de custo da venda + relatório): `Produto`
   deixou de ser imutável por histórico — removidos `tem_uso_historico()`, a checagem em
   `clean()`, a trava nos 5 modelos de vínculo (`Produto*`), `ProdutoInlineBloqueada`,

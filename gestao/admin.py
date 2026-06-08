@@ -795,16 +795,31 @@ class CompraAdmin(ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         if change and compra_tem_uso_historico(obj) and form.changed_data:
-            messages.error(request, "Esta compra já possui uso histórico no estoque e não pode ser alterada.")
+            messages.error(
+                request,
+                "Esta compra já gerou movimentos no estoque (entradas usadas ou ajustadas) e não "
+                "pode mais ser alterada. Para corrigir um erro, registre uma nova compra com os "
+                "dados certos — ou lance uma perda de estoque, se for o caso.",
+            )
             return
         super().save_model(request, obj, form, change)
 
     def get_change_form_alert(self, request, obj=None):
+        if obj is None:
+            return aviso_informativo_html(
+                "Antes de lançar uma compra",
+                "Escolha o fornecedor e a data no topo. Em cada item da lista abaixo, marque se é "
+                "ingrediente ou consumível e escolha a forma de compra (ex.: \"farinha — pacote 1 "
+                "kg\"). Se ainda não existir, cadastre o ingrediente/consumível e a forma de compra "
+                "dele primeiro — ou clique no \"+\" ao lado do campo para criar na hora.",
+            )
         if not compra_tem_uso_historico(obj):
             return None
         return aviso_informativo_html(
             "Esta compra já alimentou estoque que foi consumido ou ajustado.",
-            "Por consistência de saldo e custo histórico, ela não pode ser alterada nem removida.",
+            "Por isso o cabeçalho e os itens não podem mais ser alterados ou removidos — mudar "
+            "agora bagunçaria o saldo e o custo já registrados. Para corrigir um erro, registre "
+            "uma nova compra com os dados certos.",
         )
 
     @admin.display(description="Total")
@@ -906,7 +921,16 @@ class ItemPrecificavelAdmin(ModelAdmin):
     autocomplete_fields = ["categoria"]
     inlines = [ApresentacaoIngredienteInline]
 
-    @admin.display(description="Apresentações")
+    def get_change_form_alert(self, request, obj=None):
+        if obj is None or obj.apresentacoes.filter(ativo=True).exists():
+            return None
+        return aviso_informativo_html(
+            "Cadastre uma forma de compra para poder lançar compras deste item.",
+            "É a partir dela que o sistema sabe quanto vem em cada embalagem (ex.: \"pacote 1 kg\" "
+            "= 1000 g) e converte para o estoque. Adicione pelo menos uma na lista abaixo.",
+        )
+
+    @admin.display(description="Formas de compra")
     def apresentacoes_formatadas(self, obj):
         apresentacoes = obj.apresentacoes.filter(ativo=True).order_by("nome")
         return ", ".join(apresentacao.nome for apresentacao in apresentacoes) or "-"
@@ -977,7 +1001,7 @@ class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
 
 class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaReceita
-    empty_message = "Esta receita não possui receitas componentes."
+    empty_message = "Esta receita não usa outras receitas como ingrediente."
     fk_name = "receita"
     autocomplete_fields = ["receita_base"]
     readonly_fields = ["unidade_automatica", "custo_formatado"]
@@ -1003,7 +1027,7 @@ class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
 
 class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaTrabalho
-    empty_message = "Esta receita não possui trabalho."
+    empty_message = "Esta receita não tem mão de obra registrada."
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
@@ -1069,18 +1093,31 @@ class ReceitaAdmin(ModelAdmin):
             if campos_bloqueados:
                 messages.error(
                     request,
-                    "Esta receita já possui vínculos históricos. Apenas nome e modo de preparo podem ser alterados; para mudar rendimento ou custos, crie uma nova versão.",
+                    "Esta receita já foi usada em produções. Por enquanto só dá pra mudar o nome "
+                    "e o modo de preparo — para mudar quanto ela rende, os ingredientes, outras "
+                    "receitas usadas, a mão de obra ou os custos, use o botão \"Criar nova receita "
+                    "a partir desta\", no topo da página.",
                 )
                 return
         super().save_model(request, obj, form, change)
 
     def get_change_form_alert(self, request, obj=None):
+        if obj is None:
+            return aviso_informativo_html(
+                "Como montar uma receita",
+                "Preencha o nome e quanto ela rende de uma vez (ex.: 1000 g de massa). Depois, nas "
+                "listas abaixo, monte a composição: ingredientes, outras receitas usadas como "
+                "ingrediente e mão de obra. Se algum item ainda não existir no sistema, clique no "
+                "\"+\" ao lado do campo para cadastrá-lo na hora.",
+            )
         if not receita_tem_uso_historico(obj):
             return None
         url = reverse("admin:gestao_receita_copiar", args=[obj.pk])
         return aviso_informativo_html(
-            "Esta receita já foi usada e seus componentes estão protegidos.",
-            "Você ainda pode alterar nome e modo de preparo. Para mudar rendimento, ingredientes, receitas, trabalhos ou custos, crie uma nova versão.",
+            "Esta receita já foi usada em produções e está protegida.",
+            "Você ainda pode alterar nome e modo de preparo. Para mudar quanto ela rende, "
+            "ingredientes, outras receitas usadas, mão de obra ou custos, crie uma nova versão "
+            "a partir dela.",
             "Criar nova receita a partir desta",
             url,
         )
@@ -1338,7 +1375,7 @@ class ProdutoConsumivelInline(TabularInline):
 
 class ProdutoTrabalhoInline(TabularInline):
     model = ProdutoTrabalho
-    empty_message = "Este produto não possui trabalho."
+    empty_message = "Este produto não tem mão de obra registrada."
     autocomplete_fields = ["profissional"]
     readonly_fields = ["custo_formatado"]
     fields = ["profissional", "horas", "custo_formatado"]
@@ -1453,6 +1490,16 @@ class ProdutoAdmin(ModelAdmin):
         css = {"all": ("gestao/css/produto-admin.css",)}
         js = ("gestao/js/admin-live-utils.js", "gestao/js/produto-admin.js")
 
+    def get_change_form_alert(self, request, obj=None):
+        if obj is not None:
+            return None
+        return aviso_informativo_html(
+            "Como montar um produto",
+            "Preencha o nome e salve. Depois, nas listas abaixo, monte a composição — receitas, "
+            "ingredientes avulsos, consumíveis (embalagens, etiquetas) e mão de obra — e configure "
+            "os adicionais e a margem de lucro em \"Resumo de custos\" para chegar ao preço de venda.",
+        )
+
     def _resumo_custo(self, obj, chave):
         """Renderiza um valor da cadeia de custo/preço do produto.
 
@@ -1464,7 +1511,7 @@ class ProdutoAdmin(ModelAdmin):
         valor = getattr(obj, chave) if obj else Decimal("0")
         return format_html('<span data-produto-summary="{}">{}</span>', chave, dinheiro_html(valor))
 
-    @admin.display(description="Custo componentes")
+    @admin.display(description="Custo dos itens (receitas, ingredientes, consumíveis)")
     def custo_componentes_formatado(self, obj):
         return self._resumo_custo(obj, "custo_componentes")
 

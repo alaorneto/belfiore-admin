@@ -2095,3 +2095,225 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         relatorio_abril = distribuicao_receita_por_componente(inicio_abril, fim_abril)
         self.assertEqual(relatorio_abril["quantidade_itens"], 1)
         self.assertEqual(relatorio_abril["total_receita"], Decimal("213.468750"))  # 42,69375 × 5
+
+
+class TerminologiaELinguagemTests(GestaoBaseTestCase):
+    """Cobre a revisão de terminologia para linguagem leiga e as mensagens com "o que fazer agora".
+
+    Termos técnicos como "apresentação", "rendimento", "componente", "trabalho" e
+    "uso histórico/vínculos históricos" foram revisados nos rótulos, ajudas e mensagens
+    visíveis (sem renomear identificadores Python/migrações estruturais).
+    """
+
+    def test_quanto_a_receita_rende_usa_linguagem_leiga_com_ajuda(self):
+        campo = Receita._meta.get_field("rendimento_quantidade")
+
+        self.assertEqual(campo.verbose_name, "quanto rende")
+        self.assertIn("Quanto esta receita produz de uma vez", campo.help_text)
+        self.assertIn("1000 g de massa", campo.help_text)
+
+    def test_modelos_de_vinculo_da_receita_e_do_produto_usam_linguagem_leiga(self):
+        self.assertEqual(ReceitaReceita._meta.verbose_name, "receita usada como ingrediente")
+        self.assertEqual(ReceitaReceita._meta.verbose_name_plural, "receitas usadas como ingrediente")
+        self.assertEqual(ReceitaTrabalho._meta.verbose_name, "mão de obra da receita")
+        self.assertEqual(ProdutoTrabalho._meta.verbose_name, "mão de obra do produto")
+
+    def test_apresentacoes_sao_chamadas_de_forma_de_compra(self):
+        self.assertEqual(ApresentacaoIngrediente._meta.verbose_name, "forma de compra do ingrediente")
+        self.assertEqual(ApresentacaoIngrediente._meta.verbose_name_plural, "formas de compra do ingrediente")
+        self.assertEqual(ApresentacaoConsumivel._meta.verbose_name, "forma de compra do consumível")
+        self.assertEqual(ApresentacaoConsumivel._meta.verbose_name_plural, "formas de compra do consumível")
+
+    def test_campos_da_forma_de_compra_tem_ajuda_contextual_com_exemplos(self):
+        nome = ApresentacaoIngrediente._meta.get_field("nome")
+        quantidade = ApresentacaoIngrediente._meta.get_field("quantidade")
+        ativo = ApresentacaoIngrediente._meta.get_field("ativo")
+
+        self.assertIn("pacote 1 kg", nome.help_text)
+        self.assertIn("pacote de 1 kg", quantidade.help_text)
+        self.assertIn("sem apagar o histórico", ativo.help_text)
+
+    def _produzir_receita_historica(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        receita = produto.receitas.get().receita
+        ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+        return receita
+
+    def test_mensagem_de_quanto_rende_bloqueado_orienta_criar_nova_versao(self):
+        receita = self._produzir_receita_historica()
+        receita.rendimento_quantidade = Decimal("600")
+
+        with self.assertRaises(ValidationError) as contexto:
+            receita.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("já foi usada em produções e o quanto ela rende não pode mais mudar", mensagem)
+        self.assertIn('Criar nova receita a partir desta', mensagem)
+
+    def test_mensagem_de_ingrediente_de_receita_historica_orienta_criar_nova_versao(self):
+        receita = self._produzir_receita_historica()
+        item = receita.ingredientes.get()
+        item.quantidade = Decimal("999")
+
+        with self.assertRaises(ValidationError) as contexto:
+            item.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("os ingredientes não podem mais mudar", mensagem)
+        self.assertIn('Criar nova receita a partir desta', mensagem)
+
+    def test_mensagem_de_receita_usada_como_ingrediente_historica_orienta_criar_nova_versao(self):
+        receita = self._produzir_receita_historica()
+        outra = Receita.objects.create(
+            nome="Outra base",
+            rendimento_quantidade=Decimal("100"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        item = ReceitaReceita(receita=receita, receita_base=outra, quantidade=Decimal("10"))
+
+        with self.assertRaises(ValidationError) as contexto:
+            item.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("os itens que a compõem não podem mais mudar", mensagem)
+        self.assertIn('Criar nova receita a partir desta', mensagem)
+
+    def test_mensagem_de_mao_de_obra_de_receita_historica_orienta_criar_nova_versao(self):
+        receita = self._produzir_receita_historica()
+        profissional = Profissional.objects.create(nome="Auxiliar de cozinha", custo_hora=Decimal("20.00"))
+        item = ReceitaTrabalho(receita=receita, profissional=profissional, horas=Decimal("1"))
+
+        with self.assertRaises(ValidationError) as contexto:
+            item.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("a mão de obra não pode mais mudar", mensagem)
+        self.assertIn('Criar nova receita a partir desta', mensagem)
+
+    def test_mensagem_de_forma_de_compra_usada_orienta_cadastrar_nova(self):
+        self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+        apresentacao = self.farinha_apresentacao
+        apresentacao.quantidade = Decimal("2")
+
+        with self.assertRaises(ValidationError) as contexto:
+            apresentacao.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("já foi usada numa compra e não pode mais mudar", mensagem)
+        self.assertIn("Cadastre uma nova forma de compra", mensagem)
+
+    def test_excluir_forma_de_compra_usada_sugere_marcar_como_inativa(self):
+        self.comprar_ingrediente(self.farinha, "100", "2.00", "2026-04-01")
+
+        with self.assertRaises(ProtectedError) as contexto:
+            self.farinha_apresentacao.delete()
+
+        mensagem = contexto.exception.args[0]
+        self.assertIn("já foi usada numa compra e não pode ser excluída", mensagem)
+        self.assertIn('desmarque "Ativo"', mensagem)
+
+    def test_mensagem_de_item_de_compra_sem_tipo_definido_orienta_o_que_escolher(self):
+        compra = self.compra()
+        item = CompraItem(compra=compra, quantidade=Decimal("1"), preco_unitario=Decimal("1"))
+
+        with self.assertRaises(ValidationError) as contexto:
+            item.full_clean()
+
+        mensagem = contexto.exception.messages[0]
+        self.assertIn("Escolha o item desta linha", mensagem)
+        self.assertIn("ingrediente ou consumível", mensagem)
+
+
+class AvisosContextuaisAdminTests(GestaoBaseTestCase):
+    """Cobre os avisos `.belf-notice` adicionados aos formulários compostos.
+
+    Explicam, em linguagem leiga, a ordem/pré-requisitos de cada fluxo (receita, compra,
+    produto) e sinalizam pré-requisitos faltando no ponto exato em que fazem falta
+    (ex.: item sem forma de compra cadastrada).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.usuario = get_user_model().objects.create_superuser(
+            username="admin-avisos",
+            email="admin-avisos@example.com",
+            password="senha-segura",
+        )
+        self.client.force_login(self.usuario)
+
+    def test_formulario_de_nova_receita_explica_a_ordem_de_montagem(self):
+        response = self.client.get(reverse("admin:gestao_receita_add"))
+
+        self.assertContains(response, "Como montar uma receita")
+        self.assertContains(response, "outras receitas usadas como ingrediente")
+        self.assertContains(response, "mão de obra")
+
+    def test_formulario_de_nova_compra_explica_pre_requisitos(self):
+        response = self.client.get(reverse("admin:gestao_compra_add"))
+
+        self.assertContains(response, "Antes de lançar uma compra")
+        self.assertContains(response, "forma de compra")
+
+    def test_formulario_de_novo_produto_explica_a_ordem_de_montagem(self):
+        response = self.client.get(reverse("admin:gestao_produto_add"))
+
+        self.assertContains(response, "Como montar um produto")
+        self.assertContains(response, "margem de lucro")
+
+    def test_ingrediente_sem_forma_de_compra_sugere_cadastrar_uma(self):
+        sem_forma_de_compra = Ingrediente.objects.create(
+            nome="Fermento biológico",
+            categoria=self.categoria_ingrediente,
+        )
+
+        response = self.client.get(reverse("admin:gestao_ingrediente_change", args=[sem_forma_de_compra.pk]))
+
+        self.assertContains(
+            response,
+            "Cadastre uma forma de compra para poder lançar compras deste item.",
+        )
+
+    def test_ingrediente_com_forma_de_compra_ativa_nao_mostra_aviso(self):
+        response = self.client.get(reverse("admin:gestao_ingrediente_change", args=[self.farinha.pk]))
+
+        self.assertNotContains(
+            response,
+            "Cadastre uma forma de compra para poder lançar compras deste item.",
+        )
+
+    def test_alerta_de_receita_historica_usa_linguagem_leiga_e_indica_a_acao(self):
+        self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        receita = produto.receitas.get().receita
+        ProducaoReceita.objects.create(
+            receita=receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        response = self.client.get(reverse("admin:gestao_receita_change", args=[receita.pk]))
+
+        self.assertContains(response, "já foi usada em produções e está protegida")
+        self.assertContains(response, "Criar nova receita a partir desta")
+
+    def test_alerta_de_compra_historica_usa_linguagem_leiga_e_indica_a_acao(self):
+        compra_item = self.comprar_ingrediente(self.farinha, "1000", "20.00", "2026-04-01")
+        produto = self.criar_produto()
+        ProducaoReceita.objects.create(
+            receita=produto.receitas.get().receita,
+            quantidade=Decimal("1"),
+            data_producao="2026-03-10",
+            data_validade="2026-03-20",
+        )
+
+        response = self.client.get(reverse("admin:gestao_compra_change", args=[compra_item.compra.pk]))
+
+        self.assertContains(response, "já alimentou estoque que foi consumido ou ajustado")
+        self.assertContains(response, "registre uma nova compra com os dados certos")
