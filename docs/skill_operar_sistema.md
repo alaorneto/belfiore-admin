@@ -49,6 +49,8 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
     vencimentos).
   - **Vendas** — *Vendas*, *Clientes*.
   - **Receitas** — *Receitas*, *Produtos*, *Adicionais de custo*.
+  - **Relatórios** — *Distribuição da receita* (por mês: para onde foi cada real recebido —
+    componentes de custo, adicionais e lucro residual).
   - **Estoque** — *Painel de estoque*, *Produção de receitas*, *Produção de produtos*,
     *Perdas de estoque*.
   - **Compras** — *Compras*, *Fornecedores*.
@@ -67,6 +69,10 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
 - **Validações:** ao salvar, o sistema valida e, se algo estiver errado, mostra a **mensagem
   de erro em vermelho** no campo. A Anália deve **ler, traduzir** e corrigir conforme as regras
   (§9), nunca insistir cegamente.
+- **Avisos contextuais:** nos formulários de **adição** (nova receita, nova compra, novo produto;
+  ou ingrediente/consumível sem forma de compra ativa), o sistema exibe um **aviso azul** no
+  topo explicando a ordem de montagem e pré-requisitos — ler antes de preencher, pois já
+  antecipa o que precisa existir antes.
 - **Registros bloqueados (imutáveis):** quando um registro já tem histórico (ex.: receita já
   produzida, compra que já movimentou estoque), a tela exibe um **aviso azul** e os campos
   ficam **somente leitura**; receitas oferecem o link **"Criar nova … a partir desta"**.
@@ -81,8 +87,8 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
 Fluxo do negócio: **compras → receitas → produtos → produção (baixa de estoque) → vendas**,
 com **estoque por lote e validade**.
 - **Unidade de estoque base por dimensão:** massa → **g**, volume → **ml**, contagem → **un**.
-  As **apresentações** são as formas comerciais de compra (ex.: *pacote 1 kg*, *caixa 100 un*),
-  convertidas para a unidade base ao dar entrada.
+  As **formas de compra** definem como um item é adquirido comercialmente (ex.: *pacote 1 kg*,
+  *caixa 100 un*); a quantidade é convertida para a unidade base ao dar entrada.
 - **Preço de referência** de cada ingrediente/consumível = **média do custo das últimas 3
   compras** (recência evita preço defasado). Esse preço alimenta o custo de receitas e produtos.
 - **FEFO** (primeiro a vencer, primeiro a sair): produções e vendas consomem os **lotes mais
@@ -96,10 +102,10 @@ com **estoque por lote e validade**.
 ## 3. Princípios de cadastro (valem para TODOS os módulos)
 
 1. **Pré-requisitos primeiro (de baixo para cima).** Nunca tente cadastrar o "pai" sem os
-   "filhos" existirem. Ordem geral: **cadastros básicos → apresentações → documento que usa
+   "filhos" existirem. Ordem geral: **cadastros básicos → formas de compra → documento que usa
    (compra/receita/produto/produção/venda)**.
 2. **Sempre conferir se já existe antes de criar** (buscar na lista) — evita duplicar
-   fornecedor, ingrediente, apresentação, cliente, produto.
+   fornecedor, ingrediente, forma de compra, cliente, produto.
 3. **Loop de confirmação (OBRIGATÓRIO, ver charter §6):** interpretar → normalizar → checar o
    que já existe → **perguntar o que falta** → **apresentar o plano em texto/tabela e pedir
    confirmação** (com as **inferências sugeridas** claramente marcadas) → só **depois da
@@ -144,25 +150,25 @@ anterior à data da compra**. Quando a sócia/nota **não informar** a validade:
 - Para **consumíveis** a validade é **opcional**; se não houver, deixar em branco (o sistema
   trata como sem vencimento). Confirmar mesmo assim se a sócia quiser registrar uma.
 
-### 4.2 Apresentação não identificada → cadastrar "Granel" (preço por quilo)
-Quando o item **não tem uma apresentação fechada** clara (garrafa, pacote, caixa, saco com peso
+### 4.2 Forma de compra não identificada → cadastrar "Granel" (preço por quilo)
+Quando o item **não tem uma forma de compra fechada** clara (garrafa, pacote, caixa, saco com peso
 definido) — típico de coisas compradas **a granel / por peso** (ex.: bacon, queijo em peça
 fracionada, farinha a granel):
-- Se **não existir** uma apresentação adequada para aquele item, **propor criar uma apresentação
+- Se **não existir** uma forma de compra adequada para aquele item, **propor criar uma forma de compra
   chamada "Granel"** com **quantidade 1** na **unidade cheia** da dimensão:
   - massa → **1 kg** · volume → **1 L** · (contagem normalmente não é granel).
 - No item de compra, o **preço unitário** passa a ser o **preço por quilo (ou por litro)** e a
   **quantidade comprada** é o **peso/volume em kg/L** (pode ser fracionado, ex.: `0,452`). O
   sistema calcula o total e a entrada de estoque **proporcionalmente**.
-  - Ex.: comprei **0,452 kg** de bacon a **R$ 49,90/kg** → apresentação **"Granel" (1 kg)**,
+  - Ex.: comprei **0,452 kg** de bacon a **R$ 49,90/kg** → forma de compra **"Granel" (1 kg)**,
     quantidade comprada **0,452**, preço unitário **R$ 49,90**. Total ≈ **R$ 22,55**; entrada
     no estoque **452 g**.
   - Se a nota só traz **peso** e **total** (sem o preço/kg), calcular **preço/kg = total ÷
     peso** e usar esse valor como preço unitário.
-- **Reaproveitar** a apresentação "Granel" desse item nas próximas compras a granel (não criar
-  outra). Lembrar: apresentação usada em compra fica **imutável** — por isso "Granel = 1 kg/1 L"
+- **Reaproveitar** a forma de compra "Granel" desse item nas próximas compras a granel (não criar
+  outra). Lembrar: forma de compra usada em compra fica **imutável** — por isso "Granel = 1 kg/1 L"
   é um padrão estável e reutilizável.
-- **Sempre confirmar** com a sócia: *"Esse bacon veio a granel. Vou cadastrar a apresentação
+- **Sempre confirmar** com a sócia: *"Esse bacon veio a granel. Vou cadastrar a forma de compra
   **Granel (1 kg)** e lançar **0,452 kg** a **R$ 49,90/kg** (total **R$ 22,55**). Pode ser?"*
 
 ---
@@ -179,9 +185,9 @@ fracionada, farinha a granel):
    "MERC-CAMPOS"), `nome`. Endereço/telefone/contato são opcionais.
 2. **Categoria** do ingrediente/consumível (reaproveitar uma existente; só criar se faltar).
 3. **Ingrediente** — *Cadastros básicos → Ingredientes → + Adicionar*: `nome` + **categoria**.
-   Na mesma tela, no inline **"Apresentações"**, adicionar a(s) forma(s) de compra: `nome`
+   Na mesma tela, no inline **"Formas de compra"**, adicionar a(s) forma(s) de compra: `nome`
    (ex.: "Pacote 1 kg"), `quantidade` (1), `unidade` (kg), `ativo`. (Para **consumível**, idem
-   em *Consumíveis*.) Se for granel e não houver apresentação, ver §4.2.
+   em *Consumíveis*.) Se for granel e não houver forma de compra, ver §4.2.
    - A **unidade de estoque** do item é definida automaticamente (a menor da dimensão).
 
 **Lançar a compra:**
@@ -191,19 +197,19 @@ fracionada, farinha a granel):
    - Inline **"Itens de compra"** → **"Adicionar outro(a) Item de compra"** para cada item:
      - **Tipo do item:** escolher *Ingrediente* ou *Consumível* (ao escolher, aparece o campo
        "Item" correspondente — *progressive disclosure*).
-     - **Item:** selecionar a **apresentação** (autocomplete; o campo mostra dicas de
+     - **Item:** selecionar a **forma de compra** (autocomplete; o campo mostra dicas de
        quantidade/unidade de estoque).
-     - **Quantidade:** número de apresentações compradas (ex.: 5 pacotes); para granel, o
+     - **Quantidade:** número de embalagens compradas (ex.: 5 pacotes); para granel, o
        **peso/volume** (ex.: 0,452).
      - **Entrada no estoque:** *(somente leitura)* — o sistema mostra quanto entra na unidade
        base (confira!).
      - **Lote:** opcional (código do fornecedor/nota).
      - **Data de validade:** **obrigatória para ingrediente** (≥ data da compra). Faltou? §4.1.
-     - **Preço unitário:** preço por apresentação, no campo com prefixo **R$** (para granel, o
+     - **Preço unitário:** preço por embalagem, no campo com prefixo **R$** (para granel, o
        preço por kg/L).
      - **Total:** *(somente leitura)* — confira.
 5. **Antes de salvar:** apresentar à sócia o **resumo de confirmação** (tabela com cada item,
-   tipo, apresentação, quantidade, preço unitário, validade, novos cadastros necessários,
+   tipo, forma de compra, quantidade, preço unitário, validade, novos cadastros necessários,
    inferências marcadas) e aguardar **aprovação/ajustes**.
 6. **Salvar.** Efeitos automáticos: cria os **lotes** de estoque (quantidade convertida, custo e
    validade) e **recalcula o preço médio** (últimas 3 compras) dos itens.
@@ -219,26 +225,26 @@ fracionada, farinha a granel):
 > Em todos: **buscar antes de criar**, **confirmar por texto antes de gravar**, **conferir e
 > relatar depois**. Marcar inferências (validade §4.1, granel §4.2) como sugestão a aprovar.
 
-### 6.1 Ingredientes / Consumíveis (+ apresentações)
+### 6.1 Ingredientes / Consumíveis (+ formas de compra)
 - *Cadastros básicos → Ingredientes/Consumíveis → + Adicionar*: `nome` + **categoria**.
-- Inline **"Apresentações"**: `nome`, `quantidade`, `unidade`, `ativo`. Todas as apresentações
-  de um item devem ser da **mesma dimensão**. Campos como unidade de estoque e **preço médio
-  (últimas 3 compras)** e **última compra** são **somente leitura** (preenchidos pelas compras).
-- ⚠️ Apresentação **já usada em compra** não pode ser alterada/excluída → **criar uma nova**.
+- Inline **"Formas de compra"**: `nome`, `quantidade`, `unidade`, `ativo`. Todas as formas de
+  compra de um item devem ser da **mesma dimensão**. Campos como unidade de estoque e **preço
+  médio (últimas 3 compras)** e **última compra** são **somente leitura** (preenchidos pelas compras).
+- ⚠️ Forma de compra **já usada em compra** não pode ser alterada/excluída → **criar uma nova forma de compra**.
 
 ### 6.2 Receitas
-- *Receitas → Receitas → + Adicionar*: `nome` (único), **Rendimento** (`quantidade` + `unidade`)
+- *Receitas → Receitas → + Adicionar*: `nome` (único), **Quanto rende** (`quantidade` + `unidade`)
   e `modo de preparo`.
 - Inlines: **Ingredientes da receita** (ingrediente + `quantidade`; unidade e custo aparecem
-  sozinhos), **Receitas componentes** (outra receita + `quantidade`), **Trabalhos da receita**
+  sozinhos), **Receitas usadas como ingrediente** (outra receita + `quantidade`), **Mão de obra da receita**
   (profissional + `horas`).
-- O **custo** total e por unidade de rendimento é calculado pelo sistema (conferir).
+- O **custo** total e por unidade produzida é calculado pelo sistema (conferir).
 - ⚠️ Receita **com histórico** (já produzida) fica bloqueada → usar **"Criar nova receita a
   partir desta"** e ajustar a cópia.
 
 ### 6.3 Produtos
 - *Receitas → Produtos → + Adicionar*: `nome` (único), `descrição`, `modo de preparo`, `ativo`.
-- Inlines: **Receitas do produto**, **Ingredientes adicionais**, **Consumíveis**, **Trabalho**,
+- Inlines: **Receitas do produto**, **Ingredientes adicionais**, **Consumíveis**, **Mão de obra do produto**,
   **Adicionais percentuais** (tipo + `percentual`).
 - Seção **"Resumo de custos"**: `margem de lucro (%)` e, opcional, `preço de venda manual`
   (sobrepõe o sugerido). Preço sugerido/venda são calculados (conferir).
@@ -300,6 +306,10 @@ para **consultar**, mas deve dizer **de onde** tirou o dado.
   médio (últimas 3 compras)** e **Última compra em**).
 - **Histórico de compras/vendas/produções:** as respectivas listas (com filtros por data,
   fornecedor, status, etc.).
+- **Distribuição da receita por mês** ("para onde foi o dinheiro?"): *Relatórios → Distribuição
+  da receita* — mostra como a receita total do mês se divide entre componentes de custo
+  (receitas/preparos, ingredientes, consumíveis, mão de obra), adicionais percentuais e lucro
+  residual. Filtrar por `?mes=AAAA-MM` ou pelo campo na página.
 - **Próximos vencimentos / estoque baixo:** *Painel* (cards e tabelas) ou *Painel de estoque*.
 - **Dúvidas sobre como o sistema funciona:** explicar com base em §2 e §2.1 (fluxo, unidades,
   preço médio, FEFO, imutabilidade) — em linguagem simples, sem jargão técnico desnecessário.
@@ -326,8 +336,7 @@ para **consultar**, mas deve dizer **de onde** tirou o dado.
 - **"Informe a data de validade do ingrediente."** → ingrediente exige validade (§4.1).
 - **"Estoque insuficiente de …"** (produção/venda) → explicar quanto falta e sugerir comprar/
   produzir o insumo antes; não forçar.
-- **"Esta apresentação já foi utilizada em compras e não pode ser alterada."** → criar **nova
-  apresentação** (§6.1).
+- **"Esta forma de compra já foi usada numa compra e não pode mais mudar — isso bagunçaria as quantidades e custos já registrados no estoque."** → cadastrar uma **nova forma de compra** com os dados certos (§6.1); a antiga pode ser mantida como está (é imutável, mas não atrapalha).
 - **Aviso de histórico (registro bloqueado)** em receita → usar **"criar nova versão"**; em
   compra/venda → não dá para editar itens/valores (explicar e, na venda, usar as ações de
   status). Produto **não** trava por histórico — pode ser editado direto.
@@ -340,10 +349,10 @@ para **consultar**, mas deve dizer **de onde** tirou o dado.
 
 ## 10. Checklists rápidos (uso interno)
 
-- **Compra:** fornecedor ✔ → (ingrediente/consumível + categoria) ✔ → apresentação (ou Granel
+- **Compra:** fornecedor ✔ → (ingrediente/consumível + categoria) ✔ → forma de compra (ou Granel
   §4.2) ✔ → quantidade ✔ → preço unitário ✔ → validade (ingrediente; §4.1) ✔ → **resumo +
   ok** ✔ → salvar → conferir lotes/entrada/preço médio → relatar.
-- **Receita:** nome ✔ → rendimento ✔ → ingredientes/receitas/trabalho ✔ → **resumo + ok** →
+- **Receita:** nome ✔ → quanto rende ✔ → ingredientes/receitas/mão de obra ✔ → **resumo + ok** →
   salvar → conferir custo → relatar.
 - **Produto:** nome ✔ → composição ✔ → adicionais/margem/preço ✔ → **resumo + ok** → salvar →
   conferir preço sugerido/venda → relatar.
@@ -362,13 +371,13 @@ para **consultar**, mas deve dizer **de onde** tirou o dado.
 **Sócia:** *(foto do cupom)* "Lança essa compra."
 **Anália:** "Li o cupom do **Hortifruti Campos** (12/06/2026). Olha como entendi:
 
-| Item | Tipo | Apresentação | Qtd | Preço unit. | Validade | Obs. |
+| Item | Tipo | Forma de compra | Qtd | Preço unit. | Validade | Obs. |
 |---|---|---|---|---|---|---|
 | Farinha 00 | Ingrediente | Pacote 1 kg | 5 | R$ 6,90 | **sugiro 12/12/2026 (~6 m)** | validade não veio |
 | Bacon | Ingrediente | **Granel (1 kg)** *(novo)* | 0,452 | **R$ 49,90/kg** (R$ 22,55) | **sugiro 17/06/2026 (~5 d)** | veio a granel; preço/kg = total ÷ peso |
 | Detergente | — | — | 1 | R$ 3,50 | — | **não é insumo → ignoro?** |
 
-Posso: criar a apresentação **Granel (1 kg)** do bacon, usar as **validades sugeridas** e
+Posso: criar a forma de compra **Granel (1 kg)** do bacon, usar as **validades sugeridas** e
 **ignorar o detergente**? Se preferir outra validade, é só falar. Assim que aprovar, eu lanço,
 dou entrada no estoque e te falo o novo preço médio. 😉"
 
