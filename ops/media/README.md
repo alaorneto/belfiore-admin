@@ -34,22 +34,28 @@ DJANGO_MEDIA_ROOT=/srv/belfiore-admin/shared/media
 ```
 e reiniciar: `sudo systemctl restart belfiore-admin`.
 
-### 3. `deploy.sh` — (OPCIONAL) symlink da mídia dentro da release
-**Não é necessário.** Como `DJANGO_MEDIA_ROOT` é um caminho **absoluto**
-(`/srv/belfiore-admin/shared/media`), a app lê/grava direto lá — não há ganho funcional
-em criar um symlink dentro da release. **Pule este passo** a menos que queira o caminho do
-projeto (`current/media`) apontando para a mídia por conveniência.
+### 3. `deploy.sh` — symlink da mídia dentro da release
+No `/srv/belfiore-admin/deploy.sh`, **logo após** a linha que já symlinka o banco, adicionar
+a linha equivalente para a mídia, **reutilizando as mesmas variáveis** que o script usa para
+o diretório `shared` e para a nova release:
 
-> ⚠️ Se for fazer, **reutilize as variáveis que o próprio `deploy.sh` já define** para o
-> diretório `shared` e para a nova release — **não invente nomes**. O script roda com
-> `set -euo pipefail`, então referenciar uma variável inexistente (ex.: `$SHARED`) aborta o
-> deploy com *"unbound variable"*. O jeito seguro é **espelhar a linha que já symlinka o
-> banco**, trocando `db.sqlite3` por `media`. Exemplo (use os MESMOS nomes da sua linha do
-> banco — aqui são só ilustrativos):
-> ```bash
-> # se a linha do banco for:   ln -sfn "$shared/db.sqlite3" "$release/db.sqlite3"
-> # então a da mídia fica:      ln -sfn "$shared/media"       "$release/media"
-> ```
+```bash
+# linha que já existe (banco):
+ln -sfn "$SHARED_DIR/db.sqlite3" "$RELEASE_DIR/db.sqlite3"
+# acrescentar logo abaixo (mídia):
+ln -sfn "$SHARED_DIR/media"      "$RELEASE_DIR/media"
+```
+
+> ⚠️ **Use os nomes de variável reais do seu `deploy.sh`** (aqui `$SHARED_DIR`/`$RELEASE_DIR`,
+> conforme o script atual) e coloque a linha **dentro do trecho onde elas já estão definidas**.
+> O script roda com `set -euo pipefail`; referenciar uma variável inexistente aborta o deploy
+> com *"unbound variable"*.
+>
+> Observações:
+> - `ln -sfn` **não exige** que `$SHARED_DIR/media` já exista — cria o link mesmo assim (fica
+>   "pendurado" e passa a valer quando a pasta for criada no passo 1). O deploy não falha por isso.
+> - Funcionalmente o symlink é dispensável (a app usa `DJANGO_MEDIA_ROOT` absoluto), mas mantém
+>   o caminho do projeto (`current/media`) consistente com o do banco.
 
 ### 4. nginx — servir `/media/`
 No `server { ... }` do site (mesmo bloco do `/static/`), adicionar:
