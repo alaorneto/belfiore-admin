@@ -182,8 +182,15 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   **classes próprias no `admin-theme.css`** (ex.: `.belf-badge--*`), não utilitárias Tailwind via Python.
 - **Alinhamento tabular** de números: componentes `.money-cell`/`.money-unit`/`.quantity-unit`
   usam colunas de largura fixa (número à direita, unidade ao lado); as células de tabela que os
-  contêm são alinhadas à direita por `td:has(...)` em `admin-theme.css`. Em telas de exibição,
+  contêm são alinhadas à direita por `td:has(...)` em `design-tokens.css`. Em telas de exibição,
   quantidade sempre vem junto da unidade (ex.: "500 g"), nunca em coluna separada.
+- **Selo de custo pendente alinhado como os números**: nos formulários, o Unfold embrulha o
+  valor da célula readonly num **contêiner flex** (`div.flex.flex-row`), e o número (`.money-cell`)
+  e o selo (`.belf-badge`) são flex items — caem à esquerda por padrão. As colunas de custo/valor
+  (`td[class*="field-custo"]`/`field-valor`) recebem `text-align:right` **e** o contêiner flex
+  recebe `justify-content:flex-end` (em `design-tokens.css`), para o número e o selo "Sem preço de
+  compra"/"Preços incompletos" ficarem na **mesma posição** à direita. Só `text-align` não basta:
+  flex items ignoram `text-align`.
 - **Lista de produtos é grade de cartões, não tabela**: `ProdutoAdmin` usa
   `change_list_template = "admin/gestao/produto_change_list.html"` e monta os cartões em
   `changelist_view` (`produto_cards`). Logo, **a changelist de produtos não tem as colunas/

@@ -259,3 +259,20 @@ td:has(.quantity-unit),
 td:has(.number-cell) {
     text-align: right;
 }
+
+/* As colunas de custo/valor ficam à direita SEMPRE — inclusive quando, no lugar do
+   número, aparece o selo "Sem preço de compra"/"Preços incompletos". Sem isto, o selo
+   cairia à esquerda enquanto os valores ficam à direita, desalinhando a coluna.
+   Cobre changelists (custo_total, etc.) e conteúdo inline simples. */
+td[class*="field-custo"],
+td[class*="field-valor"] {
+    text-align: right;
+}
+
+/* Nos formulários, o Unfold embrulha o valor da célula num contêiner flex (o número e
+   o selo são "flex items", que por padrão caem à esquerda). Alinhamos esse contêiner à
+   direita para que o NÚMERO e o SELO fiquem exatamente na mesma posição. */
+td[class*="field-custo"] > div,
+td[class*="field-valor"] > div {
+    justify-content: flex-end;
+}
