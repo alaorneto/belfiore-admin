@@ -19,7 +19,14 @@ from django.urls import reverse
 from django.utils import formats, timezone
 from PIL import Image
 
-from .admin import CompraItemAdminForm, DecimalInput, PerdaEstoqueAdminForm, ProdutoAdmin, unidade_automatica_view
+from .admin import (
+    CompraItemAdminForm,
+    DecimalInput,
+    PerdaEstoqueAdminForm,
+    ProdutoAdmin,
+    ProdutoReceitaInline,
+    unidade_automatica_view,
+)
 from .services.dashboard import dashboard_context, intervalo_mes
 from .services.estoque import detalhe_estoque, linhas_estoque, movimentos_estoque
 from .services.relatorios import distribuicao_receita_por_componente
@@ -2500,6 +2507,88 @@ class CustoPendenteTests(GestaoBaseTestCase):
 
         self.assertContains(response, "Preços incompletos")
         self.assertContains(response, "belf-badge--amber")
+
+    # --- Recursão receita → produto (a receita usada num produto está incompleta) ---
+
+    def _receita_parcialmente_pendente(self, nome="Recheio parcial"):
+        """Receita com 1 ingrediente comprado e 1 sem compra → custo parcial e PENDENTE."""
+        self.comprar_ingrediente(self.ovo, "100", "10.00", "2026-12-01")
+        self.ovo.refresh_from_db()
+        receita = Receita.objects.create(
+            nome=nome,
+            rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.ovo, quantidade=Decimal("100"))
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.farinha, quantidade=Decimal("250"))
+        return receita
+
+    def test_vinculo_produto_receita_propaga_pendencia_da_receita(self):
+        receita = self._receita_parcialmente_pendente()
+        self.assertTrue(receita.tem_custo_pendente)  # parcial, mas pendente
+
+        produto = Produto.objects.create(nome="Produto recheio parcial", margem_lucro_percentual=Decimal("50"))
+        pr = ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("100"))
+
+        self.assertTrue(pr.tem_custo_pendente)
+        self.assertGreater(pr.custo, Decimal("0"))  # tem custo parcial > 0...
+        self.assertTrue(produto.tem_custo_pendente)  # ...e mesmo assim o produto fica pendente
+
+    def test_inline_da_receita_no_produto_mostra_badge_e_nao_o_preco_parcial(self):
+        receita = self._receita_parcialmente_pendente()
+        produto = Produto.objects.create(nome="Produto recheio parcial", margem_lucro_percentual=Decimal("50"))
+        pr = ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("100"))
+
+        inline = ProdutoReceitaInline(ProdutoReceita, django_admin.site)
+        html = str(inline.custo_formatado(pr))
+
+        # Mesmo com custo parcial > 0, a linha mostra o selo — NÃO o preço incompleto.
+        self.assertIn("Sem preço de compra", html)
+        self.assertNotIn("money-cell", html)
+
+    def test_form_do_produto_renderiza_badge_na_linha_da_receita_pendente(self):
+        receita = self._receita_parcialmente_pendente()
+        produto = Produto.objects.create(nome="Produto recheio parcial", margem_lucro_percentual=Decimal("50"))
+        ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("100"))
+
+        response = self.client.get(reverse("admin:gestao_produto_change", args=[produto.pk]))
+
+        self.assertContains(response, "Sem preço de compra")  # selo na linha da receita
+        self.assertContains(response, "Preços incompletos")   # e no resumo de custos
+
+    def test_api_da_receita_pendente_usada_em_produto_retorna_pendente(self):
+        # É o endpoint que o produto-admin.js consome para preencher a linha ao vivo;
+        # precisa devolver pendente=True para o JS mostrar o selo (e não o preço parcial).
+        receita = self._receita_parcialmente_pendente()
+
+        response = self.client.get(
+            reverse("gestao_unidade_automatica", args=["receita", receita.pk]),
+            {"quantidade": "100"},
+        )
+
+        self.assertTrue(json.loads(response.content)["pendente"])
+
+    def test_pendencia_propaga_sub_receita_para_receita_para_produto(self):
+        # Recursão dupla: ingrediente sem compra → sub-receita → receita → produto.
+        sub = Receita.objects.create(
+            nome="Sub pendente",
+            rendimento_quantidade=Decimal("200"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaIngrediente.objects.create(receita=sub, ingrediente=self.farinha, quantidade=Decimal("200"))
+        receita = Receita.objects.create(
+            nome="Receita com sub pendente",
+            rendimento_quantidade=Decimal("400"),
+            rendimento_unidade=UnidadeMedida.GRAMA,
+        )
+        ReceitaReceita.objects.create(receita=receita, receita_base=sub, quantidade=Decimal("200"))
+        produto = Produto.objects.create(nome="Produto com sub pendente", margem_lucro_percentual=Decimal("50"))
+        pr = ProdutoReceita.objects.create(produto=produto, receita=receita, quantidade=Decimal("100"))
+
+        self.assertTrue(pr.tem_custo_pendente)
+        self.assertTrue(produto.tem_custo_pendente)
+        inline = ProdutoReceitaInline(ProdutoReceita, django_admin.site)
+        self.assertIn("Sem preço de compra", str(inline.custo_formatado(pr)))
 
 
 def imagem_em_memoria(nome="foto.jpg", tamanho=(1200, 900), cor=(200, 120, 60)):

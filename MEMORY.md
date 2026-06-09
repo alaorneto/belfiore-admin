@@ -236,7 +236,11 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 - **Banco SQLite** (`db.sqlite3`), **não versionado** (`.gitignore`) → vive no servidor;
   é o ponto a cuidar em backup/migração. [confirmado]
 - **Estáticos** coletados em `STATIC_ROOT = staticfiles/` (precisa `collectstatic` no deploy);
-  `DJANGO_STATIC_URL` configurável. [confirmado]
+  `DJANGO_STATIC_URL` configurável. **Em produção** (`DEBUG=False`) usa
+  `ManifestStaticFilesStorage` (`STORAGES` em `settings.py`): os nomes dos arquivos ganham
+  hash de conteúdo (`produto-admin.<hash>.js`), então cada deploy que muda um JS/CSS faz o
+  navegador baixar a versão nova — sem cache velho. Em DEBUG usa o storage simples (o
+  runserver serve dos diretórios, sem manifest). `staticfiles/` é gitignorado. [confirmado]
 - **Remote git de deploy**: `origin = git@213.136.75.126:/var/repos/belfiore-admin.git`
   — repositório *bare* num servidor (VPS) acessado por SSH (usuário `git`). [confirmado]
 

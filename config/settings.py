@@ -164,6 +164,22 @@ USE_TZ = True
 STATIC_URL = os.environ.get("DJANGO_STATIC_URL", "/static/")
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Em produção, versiona os nomes dos arquivos estáticos por hash de conteúdo
+# (ex.: produto-admin.<hash>.js). Assim, a cada deploy que muda um JS/CSS, o navegador
+# baixa a versão nova automaticamente — sem ficar servindo JS/CSS antigo do cache (que
+# já causou linhas mostrando preço em vez do selo "Sem preço de compra"). Só em produção:
+# em DEBUG o runserver serve direto dos diretórios, sem precisar de manifest.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if DEBUG
+            else "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"
+        ),
+    },
+}
+
 # Arquivos de mídia (uploads dos usuários: fotos de produtos, etc.).
 # Em produção, DJANGO_MEDIA_ROOT aponta para /srv/belfiore-admin/shared/media (persiste
 # entre releases) e o nginx serve /media/ direto desse diretório. Ver "Infraestrutura
