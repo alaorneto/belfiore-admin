@@ -1933,13 +1933,14 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         relatorio = self.relatorio_do_mes()
         valores = self.valores_por_nome(relatorio)
 
-        # Cada item contribui: receitas 8,75 / ingredientes 0 / consumíveis 1,00 /
-        # trabalho 15,00 / adicional "Perdas" (10% de 24,75) 2,475 / adicional
-        # "Taxa de entrega" (5% de 24,75) 1,2375 — duas vendas dobram cada valor.
-        self.assertEqual(valores["Receitas (massas e preparos)"], Decimal("17.500000"))
-        self.assertEqual(valores["Ingredientes"], Decimal("0"))
+        # Cada item: receitas 8,75 redistribuídas → ingredientes 5,00 (8,75 × 4/7) +
+        # trabalho 3,75 (8,75 × 3/7); consumíveis 1,00; trabalho direto 15,00;
+        # adicional "Perdas" (10% de 24,75) 2,475; "Taxa de entrega" (5%) 1,2375.
+        # Duas vendas dobram cada valor.
+        self.assertNotIn("Receitas (massas e preparos)", valores)
+        self.assertEqual(valores["Ingredientes"], Decimal("10.000000"))
         self.assertEqual(valores["Consumíveis"], Decimal("2.000000"))
-        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("30.000000"))
+        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("37.500000"))
         self.assertEqual(valores["Adicional — Perdas"], Decimal("4.950000"))
         self.assertEqual(valores["Adicional — Taxa de entrega"], Decimal("2.475000"))
         # Lucro residual = total recebido (2 × preço sugerido 42,69375) menos os
@@ -2009,7 +2010,8 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         relatorio_final = self.relatorio_do_mes()
         valores_final = self.valores_por_nome(relatorio_final)
         self.assertEqual(relatorio_final["quantidade_itens"], 2)
-        self.assertEqual(valores_final["Trabalho (mão de obra)"], Decimal("45.000000"))  # 15,00 + 30,00
+        # Trabalho: venda antiga 15,00 + 3,75 (receita) = 18,75; venda nova 30,00 + 3,75 (receita) = 33,75
+        self.assertEqual(valores_final["Trabalho (mão de obra)"], Decimal("52.500000"))
         self.assertEqual(valores_final["Adicional — Perdas"], Decimal("10.425000"))  # 2,475 + 7,95
         self.assertEqual(valores_final["Adicional — Taxa de entrega"], Decimal("3.225000"))  # 1,2375 + 1,9875
         self.assertEqual(relatorio_final["total_receita"], Decimal("132.131250"))  # 42,69375 + 89,4375
@@ -2038,10 +2040,10 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         valores = self.valores_por_nome(relatorio)
 
         # Os componentes de custo continuam vindo da fotografia (independem do
-        # preço cobrado/desconto): 8,75 + 0 + 1,00 + 15,00 + 2,475 + 1,2375 = 28,4625.
+        # preço cobrado/desconto): 5,00 + 1,00 + 18,75 + 2,475 + 1,2375 = 28,4625.
+        # (custo_receitas 8,75 foi redistribuído: 5,00 → ingredientes, 3,75 → trabalho)
         total_categorizado = (
-            valores["Receitas (massas e preparos)"]
-            + valores["Ingredientes"]
+            valores["Ingredientes"]
             + valores["Consumíveis"]
             + valores["Trabalho (mão de obra)"]
             + valores["Adicional — Perdas"]
@@ -2066,10 +2068,11 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         relatorio = self.relatorio_do_mes()
         valores = self.valores_por_nome(relatorio)
 
-        self.assertEqual(valores["Receitas (massas e preparos)"], Decimal("26.250000"))  # 8,75 × 3
-        self.assertEqual(valores["Ingredientes"], Decimal("0"))
+        # receitas redistribuídas: 8,75×3=26,25 → ingredientes 15,00 + trabalho 11,25
+        self.assertNotIn("Receitas (massas e preparos)", valores)
+        self.assertEqual(valores["Ingredientes"], Decimal("15.000000"))  # 5,00 × 3
         self.assertEqual(valores["Consumíveis"], Decimal("3.000000"))  # 1,00 × 3
-        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("45.000000"))  # 15,00 × 3
+        self.assertEqual(valores["Trabalho (mão de obra)"], Decimal("56.250000"))  # (15,00 + 3,75) × 3
         self.assertEqual(valores["Adicional — Perdas"], Decimal("7.425000"))  # 2,475 × 3
         self.assertEqual(valores["Adicional — Taxa de entrega"], Decimal("3.712500"))  # 1,2375 × 3
 

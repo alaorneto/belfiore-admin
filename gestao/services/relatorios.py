@@ -30,13 +30,47 @@ def _linha_componente(nome, valor, total_receita, icone=None):
     }
 
 
+def _fracoes_custo_receita(receita, _visitados=None):
+    """(frac_ingredientes, frac_trabalho) dada a composição atual da receita.
+
+    Como receitas são imutáveis após terem sido usadas em produções, a composição
+    atual reflete exatamente o estado no momento da venda.
+
+    frac_ingredientes + frac_trabalho = 1 sempre (receitas não têm consumíveis).
+    """
+    if _visitados is None:
+        _visitados = set()
+    if receita.pk in _visitados:
+        return Decimal("0"), Decimal("0")
+    _visitados.add(receita.pk)
+
+    total = receita.custo_total
+    if not total:
+        return Decimal("1"), Decimal("0")
+
+    frac_ing = receita.custo_ingredientes / total
+    frac_trab = receita.custo_trabalho / total
+    for rr in receita.receitas_base.all():
+        sub_custo = rr.custo
+        if sub_custo:
+            f_ing_sub, f_trab_sub = _fracoes_custo_receita(rr.receita_base, _visitados)
+            frac_ing += sub_custo / total * f_ing_sub
+            frac_trab += sub_custo / total * f_trab_sub
+
+    return frac_ing, frac_trab
+
+
 def distribuicao_receita_por_componente(inicio, fim):
     """Para que destino foi cada real recebido em vendas no período.
 
     Quebra a receita total (soma do ``total`` dos itens de venda não cancelados)
-    nos componentes de custo do produto — receitas/preparos, ingredientes,
-    consumíveis, trabalho e cada adicional percentual — na proporção em que
-    efetivamente contribuíram para o preço cobrado de cada item.
+    nos componentes de custo do produto — ingredientes, consumíveis, trabalho e
+    cada adicional percentual — na proporção em que efetivamente contribuíram para
+    o preço cobrado de cada item.
+
+    O custo das receitas (``custo_receitas_unitario``) é redistribuído entre
+    Ingredientes e Trabalho usando as frações de composição atual das receitas
+    (que são imutáveis após uso em produção, refletindo o estado histórico).
 
     O **lucro entra como resíduo**: é o que sobra da receita total — ``Venda.total``,
     já líquida de desconto, como em ``vendas_no_periodo`` do painel — depois de
@@ -49,11 +83,16 @@ def distribuicao_receita_por_componente(inicio, fim):
     vendas = (
         Venda.objects.filter(data__gte=inicio, data__lt=fim)
         .exclude(status=StatusVenda.CANCELADA)
-        .prefetch_related("itens__custo__adicionais__tipo")
+        .prefetch_related(
+            "itens__custo__adicionais__tipo",
+            "itens__produto__receitas__receita__ingredientes__ingrediente",
+            "itens__produto__receitas__receita__trabalhos__profissional",
+            "itens__produto__receitas__receita__receitas_base__receita_base__ingredientes__ingrediente",
+            "itens__produto__receitas__receita__receitas_base__receita_base__trabalhos__profissional",
+        )
     )
 
     total_receita = Decimal("0")
-    total_receitas_componente = Decimal("0")
     total_ingredientes = Decimal("0")
     total_consumiveis = Decimal("0")
     total_trabalho = Decimal("0")
@@ -65,11 +104,25 @@ def distribuicao_receita_por_componente(inicio, fim):
         for item in venda.itens.all():
             quantidade = item.quantidade
             custo = item.custo
-            total_receitas_componente += quantidade * custo.custo_receitas_unitario
+            custo_receitas = quantidade * custo.custo_receitas_unitario
             total_ingredientes += quantidade * custo.custo_ingredientes_unitario
             total_consumiveis += quantidade * custo.custo_consumiveis_unitario
             total_trabalho += quantidade * custo.custo_trabalho_unitario
             quantidade_itens += 1
+
+            if custo_receitas:
+                receitas_pr = list(item.produto.receitas.all())
+                custo_atual_receitas = sum((pr.custo for pr in receitas_pr), Decimal("0"))
+                if custo_atual_receitas:
+                    for pr in receitas_pr:
+                        if pr.custo:
+                            peso = pr.custo / custo_atual_receitas
+                            f_ing, f_trab = _fracoes_custo_receita(pr.receita)
+                            total_ingredientes += custo_receitas * peso * f_ing
+                            total_trabalho += custo_receitas * peso * f_trab
+                else:
+                    total_trabalho += custo_receitas
+
             for adicional in custo.adicionais.all():
                 dados = adicionais_por_tipo.setdefault(
                     adicional.tipo_id, {"nome": adicional.tipo.nome, "valor": Decimal("0")}
@@ -78,8 +131,7 @@ def distribuicao_receita_por_componente(inicio, fim):
 
     total_adicionais = sum((dados["valor"] for dados in adicionais_por_tipo.values()), Decimal("0"))
     total_categorizado = (
-        total_receitas_componente
-        + total_ingredientes
+        total_ingredientes
         + total_consumiveis
         + total_trabalho
         + total_adicionais
@@ -87,7 +139,6 @@ def distribuicao_receita_por_componente(inicio, fim):
     lucro = total_receita - total_categorizado
 
     componentes = [
-        _linha_componente("Receitas (massas e preparos)", total_receitas_componente, total_receita, "menu_book"),
         _linha_componente("Ingredientes", total_ingredientes, total_receita, "nutrition"),
         _linha_componente("Consumíveis", total_consumiveis, total_receita, "inventory_2"),
         _linha_componente("Trabalho (mão de obra)", total_trabalho, total_receita, "engineering"),
