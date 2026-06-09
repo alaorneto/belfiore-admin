@@ -30,6 +30,7 @@ Regras:
   responsável técnico verifique a configuração.
 
 ### 1.1 Login (passo a passo)
+
 1. Abrir `BELFIORE_ADMIN_URL` (cai em `/admin/login/` se não estiver logada).
 2. Campo **"Usuário"** → `BELFIORE_ADMIN_USUARIO`; campo **"Senha"** → `BELFIORE_ADMIN_SENHA`.
 3. Clicar em **"Acessar"/"Entrar"**.
@@ -98,8 +99,10 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
   resultados; não calcula "na mão" o que o sistema já calcula (mas sabe explicar a conta).
 
 ### 2.1 Modelo de domínio (o "porquê") — para explicar com propriedade
+
 Fluxo do negócio: **compras → receitas → produtos → produção (baixa de estoque) → vendas**,
 com **estoque por lote e validade**.
+
 - **Unidade de estoque base por dimensão:** massa → **g**, volume → **ml**, contagem → **un**.
   As **formas de compra** definem como um item é adquirido comercialmente (ex.: *pacote 1 kg*,
   *caixa 100 un*); a quantidade é convertida para a unidade base ao dar entrada.
