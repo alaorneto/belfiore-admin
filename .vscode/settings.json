@@ -1,0 +1,15 @@
+{
+  // Config do markdownlint lida pela extensão (DavidAnson.vscode-markdownlint) direto
+  // das settings da workspace — vale mesmo que a descoberta do .markdownlint.jsonc da
+  // raiz falhe ou a extensão não recarregue. Mantém em sincronia com .markdownlint.jsonc
+  // (lá estão os comentários explicando o porquê de cada regra).
+  "markdownlint.config": {
+    "default": true,
+    "MD007": false, // ul-indent (indentação de listas aninhadas)
+    "MD022": false, // blanks-around-headings (linha em branco ao redor de títulos)
+    "MD029": false, // ol-prefix (numeração de listas ordenadas)
+    "MD032": false, // blanks-around-lists (linha em branco ao redor de listas)
+    "MD033": false, // no-inline-html (usamos <placeholder> em prosa, não HTML)
+    "MD060": false  // table-column-style (espaçamento dos "|" — estilo compacto GFM)
+  }
+}
