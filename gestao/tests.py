@@ -668,7 +668,7 @@ class ReceitaAdminPreviewTests(GestaoBaseTestCase):
 
         resposta = self.resposta_preview("profissional", profissional.pk, "1,5")
 
-        self.assertEqual(resposta["unidade"], "-")
+        self.assertEqual(resposta["unidade"], "h")  # mão de obra é medida em horas
         self.assertEqual(resposta["custo"], "R$ 45,00")
 
 

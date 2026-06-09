@@ -25,20 +25,7 @@ body.change-form [data-produto-summary] {
    largura padronizada e valor à direita, combinando com as colunas de valor.
    ============================================================================ */
 
-/* Sufixo "%" do campo de percentual (espelha o prefixo R$ do .money-input). */
-.money-input--suffix .money-input__suffix {
-    color: currentColor;
-    font-size: 0.875rem;
-    right: 0.75rem;
-    pointer-events: none;
-    position: absolute;
-    z-index: 1;
-}
-
-.money-input--suffix input {
-    padding-left: 0.75rem;
-    padding-right: 2rem;
-}
+/* (O componente .money-input com prefixo R$/sufixo % está em design-tokens.css.) */
 
 /* No resumo, os campos editáveis ficam estreitos (não largos) e encostados à direita,
    na mesma coluna dos valores somente-leitura. */

@@ -2174,7 +2174,7 @@ def unidade_automatica_view(request, tipo, pk):
         pendente = item.tem_custo_pendente
     elif tipo == "profissional":
         item = get_object_or_404(Profissional, pk=pk)
-        unidade = ""
+        unidade = "h"
         custo = item.custo_hora * quantidade
     else:
         raise Http404("Tipo de unidade inexistente.")

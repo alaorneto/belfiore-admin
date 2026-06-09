@@ -251,6 +251,44 @@
 .quantity-unit__number { text-align: right; }
 .quantity-unit__unit { text-align: left; white-space: nowrap; }
 
+/* ---- Campo de entrada monetário/percentual (prefixo "R$" / sufixo "%") ----
+   Componente global (usado no formulário de compra e no resumo do produto). O
+   prefixo/sufixo são posicionados de forma absoluta e centralizados verticalmente
+   em relação ao input. */
+.money-input {
+    align-items: center;
+    display: flex;
+    position: relative;
+    width: 100%;
+}
+
+.money-input input {
+    width: 100%;
+}
+
+/* Default = prefixo R$ à esquerda; variante --suffix = sufixo % à direita. */
+.money-input:not(.money-input--suffix) input {
+    padding-left: 2.45rem;
+}
+
+.money-input--suffix input {
+    padding-right: 2rem;
+}
+
+.money-input__prefix,
+.money-input__suffix {
+    color: currentColor;
+    font-size: 0.875rem;
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
+}
+
+.money-input__prefix { left: 0.75rem; }
+.money-input__suffix { right: 0.75rem; }
+
 /* Em todas as tabelas, as células de quantidade/valor ficam alinhadas à direita,
    para as colunas numéricas seguirem a mesma direção (formato tabular). */
 td:has(.money-cell),
