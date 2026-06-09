@@ -19,3 +19,47 @@ body.change-form [data-produto-summary] {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+
+/* ============================================================================
+   Resumo de custos: campos editáveis (margem %, preço de venda manual) com
+   largura padronizada e valor à direita, combinando com as colunas de valor.
+   ============================================================================ */
+
+/* Sufixo "%" do campo de percentual (espelha o prefixo R$ do .money-input). */
+.money-input--suffix .money-input__suffix {
+    color: currentColor;
+    font-size: 0.875rem;
+    right: 0.75rem;
+    pointer-events: none;
+    position: absolute;
+    z-index: 1;
+}
+
+.money-input--suffix input {
+    padding-left: 0.75rem;
+    padding-right: 2rem;
+}
+
+/* No resumo, os campos editáveis ficam estreitos (não largos) e encostados à direita,
+   na mesma coluna dos valores somente-leitura. */
+body.change-form .produto-resumo-custos .money-input {
+    max-width: 11rem;
+    margin-left: auto;
+}
+
+body.change-form .produto-resumo-custos input {
+    text-align: right;
+}
+
+/* Valores (somente leitura) do resumo alinhados à direita, na mesma posição.
+   O Unfold limita o valor readonly a max-w-2xl (672px), o que o deixa numa coluna
+   mais estreita que os campos editáveis; soltamos esse limite no resumo para que o
+   número e os campos (margem/preço) encostem todos na MESMA borda direita. */
+body.change-form .produto-resumo-custos .readonly {
+    max-width: none;
+}
+
+body.change-form .produto-resumo-custos [data-produto-summary] {
+    display: block;
+    text-align: right;
+}

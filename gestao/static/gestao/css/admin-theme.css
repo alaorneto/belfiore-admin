@@ -49,3 +49,38 @@ aside [class*="uppercase"] {
     opacity: 0 !important;
     transform: translateY(-0.25rem) !important;
 }
+
+/* ============================================================================
+   Tabelas inline de Receita e Produto — colunas padronizadas.
+   Todas as tabelas (ingredientes, consumíveis, receitas, mão de obra, adicionais)
+   têm a MESMA estrutura de 5 colunas [item, valor, unidade, custo, excluir]. Com
+   table-layout fixo + larguras por coluna, o "Custo" começa e termina no mesmo
+   lugar em todas elas (antes a 1ª coluna variava com o conteúdo e desalinhava tudo).
+   Só no desktop (lg), onde o Unfold usa layout de tabela.
+   ============================================================================ */
+@media (min-width: 1024px) {
+    :is(body.model-produto, body.model-receita).change-form table:has(thead th.column-custo_formatado),
+    :is(body.model-produto, body.model-receita).change-form table:has(thead th.column-valor_formatado) {
+        table-layout: fixed;
+        width: 100%;
+    }
+
+    :is(body.model-produto, body.model-receita).change-form
+        th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo) {
+        width: 36%;
+    }
+
+    :is(body.model-produto, body.model-receita).change-form
+        th:is(.column-quantidade, .column-horas, .column-percentual) {
+        width: 22%;
+    }
+
+    :is(body.model-produto, body.model-receita).change-form th.column-unidade_automatica {
+        width: 12%;
+    }
+
+    :is(body.model-produto, body.model-receita).change-form
+        th:is(.column-custo_formatado, .column-valor_formatado) {
+        width: 22%;
+    }
+}

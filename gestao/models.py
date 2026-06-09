@@ -1012,15 +1012,17 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
     """
 
     nome = models.CharField(max_length=150, unique=True)
-    descricao = models.TextField(blank=True)
+    descricao = models.TextField("descrição", blank=True)
     modo_preparo = models.TextField("modo de preparo", blank=True)
     margem_lucro_percentual = models.DecimalField(
+        "margem de lucro (%)",
         max_digits=6,
         decimal_places=2,
         default=Decimal("0"),
         help_text="Percentual aplicado após custos e adicionais.",
     )
     preco_venda_manual = models.DecimalField(
+        "preço de venda manual",
         max_digits=14,
         decimal_places=6,
         null=True,

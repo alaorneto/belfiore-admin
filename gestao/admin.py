@@ -256,6 +256,23 @@ class LocalizedAdminFieldsMixin:
         return formfield
 
 
+class TextareaAlturaMixin:
+    """Ajusta a altura (``rows``) de campos de texto por nome, via ``textarea_rows``.
+
+    Ex.: ``textarea_rows = {"descricao": 3, "modo_preparo": 10}`` deixa a descrição
+    baixa e o modo de preparo alto, sem mexer no modelo.
+    """
+
+    textarea_rows = {}
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        rows = self.textarea_rows.get(db_field.name)
+        if rows and formfield is not None and hasattr(formfield.widget, "attrs"):
+            formfield.widget.attrs["rows"] = rows
+        return formfield
+
+
 class ModelAdmin(LocalizedAdminFieldsMixin, UnfoldModelAdmin):
     """Admin base do projeto: localização pt-BR e exclusão protegida com aviso amigável.
 
@@ -450,6 +467,18 @@ class DecimalInput(UnfoldAdminTextInputWidget):
             value = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             return formats.number_format(value, decimal_pos=2, force_grouping=True)
         return super().format_value(value)
+
+
+class PrecoInput(DecimalInput):
+    """Campo de preço com prefixo R$ e formatação pt-BR (ex.: resumo do produto)."""
+
+    template_name = "gestao/widgets/money_input.html"
+
+
+class PercentInput(DecimalInput):
+    """Campo de percentual com sufixo % e formatação pt-BR (ex.: margem de lucro)."""
+
+    template_name = "gestao/widgets/percent_input.html"
 
 
 class ClienteAdminForm(forms.ModelForm):
@@ -1054,9 +1083,13 @@ class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
     model = ReceitaTrabalho
     empty_message = "Esta receita não tem mão de obra registrada."
     autocomplete_fields = ["profissional"]
-    readonly_fields = ["custo_formatado"]
-    fields = ["profissional", "horas", "custo_formatado"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["profissional", "horas", "unidade_automatica", "custo_formatado"]
     display_fields = ["profissional", "horas_formatada", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return "h" if obj and obj.profissional_id else "-"
 
     @admin.display(description="Horas")
     def horas_formatada(self, obj):
@@ -1068,7 +1101,9 @@ class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
 
 
 @admin.register(Receita)
-class ReceitaAdmin(ModelAdmin):
+class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
+    textarea_rows = {"modo_preparo": 10}
+
     class Media:
         css = {"all": ("gestao/css/receita-admin-live.css",)}
         js = ("gestao/js/admin-live-utils.js", "gestao/js/receita-admin-live.js")
@@ -1408,8 +1443,12 @@ class ProdutoTrabalhoInline(TabularInline):
     model = ProdutoTrabalho
     empty_message = "Este produto não tem mão de obra registrada."
     autocomplete_fields = ["profissional"]
-    readonly_fields = ["custo_formatado"]
-    fields = ["profissional", "horas", "custo_formatado"]
+    readonly_fields = ["unidade_automatica", "custo_formatado"]
+    fields = ["profissional", "horas", "unidade_automatica", "custo_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return "h" if obj and obj.profissional_id else "-"
 
     @admin.display(description="Horas")
     def horas_formatada(self, obj):
@@ -1424,8 +1463,12 @@ class ProdutoAdicionalPercentualInline(TabularInline):
     model = ProdutoAdicionalPercentual
     empty_message = "Este produto não possui adicionais."
     autocomplete_fields = ["tipo"]
-    readonly_fields = ["valor_formatado"]
-    fields = ["tipo", "percentual", "valor_formatado"]
+    readonly_fields = ["unidade_automatica", "valor_formatado"]
+    fields = ["tipo", "percentual", "unidade_automatica", "valor_formatado"]
+
+    @admin.display(description="Unidade")
+    def unidade_automatica(self, obj):
+        return "%" if obj and obj.tipo_id else "-"
 
     @admin.display(description="Percentual")
     def percentual_formatado(self, obj):
@@ -1479,8 +1522,18 @@ class ProdutoFotoInline(StackedInline):
 
 
 @admin.register(Produto)
-class ProdutoAdmin(ModelAdmin):
+class ProdutoAdmin(TextareaAlturaMixin, ModelAdmin):
     change_list_template = "admin/gestao/produto_change_list.html"
+    textarea_rows = {"descricao": 3, "modo_preparo": 10}
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        # No "Resumo de custos": preço com R$ e margem com % (e formatação pt-BR),
+        # para os campos editáveis combinarem com as colunas de valor à direita.
+        widgets = {"preco_venda_manual": PrecoInput, "margem_lucro_percentual": PercentInput}
+        if db_field.name in widgets and formfield is not None:
+            formfield.widget = widgets[db_field.name](attrs=formfield.widget.attrs)
+        return formfield
     list_display = [
         "nome",
         "custo_componentes_formatado",

@@ -337,6 +337,22 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (acabamento dos formulários de Receita/Produto): (1) **colunas dos inlines
+  padronizadas** — todas as tabelas inline (ingredientes, consumíveis, receitas, mão de obra,
+  adicionais) passaram a ter a **mesma estrutura de 5 colunas** [item, valor, unidade, custo,
+  excluir] (foi adicionada a coluna "Unidade" em mão de obra → "h" e em adicionais → "%"); com
+  `table-layout: fixed` + larguras por `th.column-*` (em `admin-theme.css`, escopo
+  `:is(body.model-produto, body.model-receita).change-form`, só desktop), o "Custo" começa/
+  termina no mesmo lugar em todas. (2) **Resumo de custos** do produto: campos editáveis
+  `margem_lucro_percentual` (novo widget `PercentInput`, sufixo "%") e `preco_venda_manual`
+  (`PrecoInput`, prefixo "R$") com formatação pt-BR, estreitos e à direita, na **mesma coluna**
+  dos valores readonly (soltando o `max-w-2xl` do Unfold no resumo — ver `produto-admin.css`);
+  o badge "Preços incompletos" já aparecia quando pendente. (3) `verbose_name` em
+  `Produto.descricao`/`margem_lucro_percentual`/`preco_venda_manual` (corrige acentos/cedilha
+  nos rótulos; migração `0008`). (4) **Altura dos textareas** via `TextareaAlturaMixin`
+  (`textarea_rows`): descrição menor (3), modo de preparo maior (10). (5) Texto do **upload de
+  foto** traduzido (override de `unfold/widgets/clearable_file_input*.html`). Sem novos testes
+  (mudanças de apresentação); suíte segue 148.
 - **2026-06** (listas com personalidade + fotos de produto): as changelists deixaram de ser
   "tabelas quadradonas" e ganharam **linhas-cartão** (CSS `listas-admin.css`, escopado a
   `body.change-list`, só desktop: espaçamento entre linhas, fundo/sombra de cartão, coluna
