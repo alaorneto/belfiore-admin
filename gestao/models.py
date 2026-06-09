@@ -99,6 +99,11 @@ class ComponenteComCustoMixin:
         """Custo do componente: preço/custo unitário do item base × quantidade em estoque."""
         return self._item_base.custo_para_quantidade(self.quantidade_em_estoque)
 
+    @property
+    def tem_custo_pendente(self):
+        """True se o item base desta linha ainda não tem preço de compra registrado."""
+        return getattr(self._item_base, "tem_custo_pendente", False)
+
 
 QUANTIDADE_ESTOQUE = Decimal("0.001")
 CASAS_DECIMAIS_DINHEIRO = Decimal("0.000001")
@@ -303,6 +308,11 @@ class ItemPrecificavel(TimeStampedModel):
     def custo_para_quantidade(self, quantidade):
         """Custo de ``quantidade`` unidades de estoque deste item pelo preço atual."""
         return (self.preco_unitario_atual or Decimal("0")) * (quantidade or Decimal("0"))
+
+    @property
+    def tem_custo_pendente(self):
+        """True quando nunca houve compra registrada (preco_unitario_atual ainda é zero)."""
+        return not self.preco_unitario_atual
 
     def clean(self):
         super().clean()
@@ -741,6 +751,15 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
         return self.custo_ingredientes + self.custo_receitas + self.custo_trabalho
 
     @property
+    def tem_custo_pendente(self):
+        """True se algum ingrediente direto ou sub-receita ainda não tem preço de compra."""
+        if any(ri.ingrediente.tem_custo_pendente for ri in self.ingredientes.all()):
+            return True
+        if any(rr.receita_base.tem_custo_pendente for rr in self.receitas_base.all()):
+            return True
+        return False
+
+    @property
     def custo_por_unidade_rendimento(self):
         """Custo total dividido pelo rendimento — preço de referência por unidade da receita."""
         if not self.rendimento_quantidade:
@@ -962,6 +981,17 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
             self.consumiveis,
         ]
         return sum((item.custo for grupo in custos for item in grupo.all()), Decimal("0"))
+
+    @property
+    def tem_custo_pendente(self):
+        """True se algum componente (receita, ingrediente ou consumível) ainda não tem preço de compra."""
+        if any(pr.receita.tem_custo_pendente for pr in self.receitas.all()):
+            return True
+        if any(pi.ingrediente.tem_custo_pendente for pi in self.ingredientes.all()):
+            return True
+        if any(pc.consumivel.tem_custo_pendente for pc in self.consumiveis.all()):
+            return True
+        return False
 
     @property
     def custo_trabalho(self):

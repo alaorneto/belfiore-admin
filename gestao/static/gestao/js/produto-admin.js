@@ -46,14 +46,21 @@
         utils.displayElement(cell, key, "produto").textContent = value || "-";
     }
 
-    function setCusto(row, value) {
+    function setCusto(row, value, pendente) {
         const cell = row && row.querySelector(".field-custo_formatado, .field-valor_formatado");
         if (!cell) {
             return;
         }
-        const displayValue = value || "-";
-        utils.displayElement(cell, "custo", "produto").innerHTML = utils.moneyMarkup(displayValue);
-        cell.dataset.produtoCusto = displayValue === "-" ? "0" : String(displayValue);
+        if (pendente) {
+            utils.displayElement(cell, "custo", "produto").innerHTML = utils.pendenteBadge();
+            cell.dataset.produtoCusto = "0";
+            cell.dataset.produtoPendente = "1";
+        } else {
+            const displayValue = value || "-";
+            utils.displayElement(cell, "custo", "produto").innerHTML = utils.moneyMarkup(displayValue);
+            cell.dataset.produtoCusto = displayValue === "-" ? "0" : String(displayValue);
+            delete cell.dataset.produtoPendente;
+        }
     }
 
     function tipoDoSelect(select) {
@@ -111,10 +118,10 @@
             }
             const data = await response.json();
             setCell(row, ".field-unidade_automatica", "unidade", data.unidade);
-            setCusto(row, data.custo);
+            setCusto(row, data.custo, data.pendente);
         } catch (error) {
             setCell(row, ".field-unidade_automatica", "unidade", "-");
-            setCusto(row, "-");
+            setCusto(row, "-", false);
         }
         recalcularResumo();
     }
@@ -139,7 +146,31 @@
         display.innerHTML = utils.moneyMarkup(utils.moneyBR(value));
     }
 
+    function temLinhaPendente() {
+        return document.querySelector(
+            '#receitas-group .field-custo_formatado[data-produto-pendente="1"],' +
+            '#ingredientes-group .field-custo_formatado[data-produto-pendente="1"],' +
+            '#consumiveis-group .field-custo_formatado[data-produto-pendente="1"]'
+        ) !== null;
+    }
+
+    function setResumoPendente() {
+        const badge = '<span class="belf-badge belf-badge--amber">Preços incompletos</span>';
+        ["custo_componentes", "custo_trabalho", "subtotal_pre_adicionais",
+         "total_adicionais", "subtotal_pos_adicionais", "preco_sugerido", "preco_venda"].forEach((key) => {
+            const display = document.querySelector(`[data-produto-summary="${key}"]`);
+            if (display) {
+                display.innerHTML = badge;
+            }
+        });
+    }
+
     function recalcularResumo() {
+        if (temLinhaPendente()) {
+            setResumoPendente();
+            return;
+        }
+
         const componentes = somaLinhas(
             "#receitas-group .field-custo_formatado, #ingredientes-group .field-custo_formatado, #consumiveis-group .field-custo_formatado"
         );
@@ -155,7 +186,7 @@
             }
             const valor = custoProducao * utils.decimalBR(percentualInput.value) / 100;
             adicionais += valor;
-            setCusto(row, utils.moneyBR(valor));
+            setCusto(row, utils.moneyBR(valor), false);
         });
 
         const totalAposAdicionais = custoProducao + adicionais;

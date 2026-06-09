@@ -165,6 +165,13 @@ def dinheiro(valor):
     return formatar_dinheiro(valor)
 
 
+def _custo_ou_pendente_html(custo, pendente):
+    """HTML do custo, ou badge 'Sem preço de compra' quando o item nunca foi comprado."""
+    if pendente:
+        return badge_html("Sem preço de compra", "amber")
+    return dinheiro_html(custo)
+
+
 def unidade_lote(lote):
     """Unidade de exibição de um lote conforme o tipo do item que ele guarda."""
     if getattr(lote, "ingrediente_id", None):
@@ -996,7 +1003,9 @@ class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+        if obj and obj.pk:
+            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
+        return "-"
 
 
 class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
@@ -1022,7 +1031,9 @@ class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+        if obj and obj.pk:
+            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
+        return "-"
 
 
 class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
@@ -1167,7 +1178,7 @@ class ReceitaAdmin(ModelAdmin):
 
     @admin.display(description="Custo total")
     def custo_total_formatado(self, obj):
-        return dinheiro_html(obj.custo_total)
+        return _custo_ou_pendente_html(obj.custo_total, obj.tem_custo_pendente)
 
     @admin.display(description="Rendimento", ordering="rendimento_quantidade")
     def rendimento_formatado(self, obj):
@@ -1326,7 +1337,9 @@ class ProdutoReceitaInline(TabularInline):
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.receita_id and obj.quantidade else "-"
+        if obj and obj.receita_id and obj.quantidade:
+            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
+        return "-"
 
 
 class ProdutoIngredienteInline(TabularInline):
@@ -1348,7 +1361,9 @@ class ProdutoIngredienteInline(TabularInline):
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.ingrediente_id and obj.quantidade else "-"
+        if obj and obj.ingrediente_id and obj.quantidade:
+            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
+        return "-"
 
 
 class ProdutoConsumivelInline(TabularInline):
@@ -1370,7 +1385,9 @@ class ProdutoConsumivelInline(TabularInline):
 
     @admin.display(description="Custo")
     def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.consumivel_id and obj.quantidade else "-"
+        if obj and obj.consumivel_id and obj.quantidade:
+            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
+        return "-"
 
 
 class ProdutoTrabalhoInline(TabularInline):
@@ -1507,7 +1524,16 @@ class ProdutoAdmin(ModelAdmin):
         para atualizar o valor em tempo real *dentro do formulário* enquanto o usuário
         edita os componentes. Na lista de produtos não há inlines, então o JS não
         recalcula (ver guarda em produto-admin.js) e o valor do servidor permanece.
+
+        Quando há componente sem preço de compra o cálculo é impossível — exibe
+        badge de "Preços incompletos" em vez do valor (que seria incorretamente R$ 0,00).
         """
+        if obj and obj.tem_custo_pendente:
+            return format_html(
+                '<span data-produto-summary="{}">{}</span>',
+                chave,
+                badge_html("Preços incompletos", "amber"),
+            )
         valor = getattr(obj, chave) if obj else Decimal("0")
         return format_html('<span data-produto-summary="{}">{}</span>', chave, dinheiro_html(valor))
 
@@ -2017,26 +2043,30 @@ def painel_estoque_view(request):
 def unidade_automatica_view(request, tipo, pk):
     quantidade = decimal_parametro(request.GET.get("quantidade"))
     custo = Decimal("0")
+    pendente = False
 
     if tipo == "ingrediente":
         item = get_object_or_404(Ingrediente, pk=pk)
         unidade = sigla_unidade(item.unidade)
         custo = item.custo_para_quantidade(quantidade)
+        pendente = item.tem_custo_pendente
     elif tipo == "consumivel":
         item = get_object_or_404(Consumivel, pk=pk)
         unidade = sigla_unidade(item.unidade)
         custo = item.custo_para_quantidade(quantidade)
+        pendente = item.tem_custo_pendente
     elif tipo == "receita":
         item = get_object_or_404(Receita, pk=pk)
         unidade = sigla_unidade(item.rendimento_unidade)
         custo = item.custo_para_quantidade(quantidade)
+        pendente = item.tem_custo_pendente
     elif tipo == "profissional":
         item = get_object_or_404(Profissional, pk=pk)
         unidade = ""
         custo = item.custo_hora * quantidade
     else:
         raise Http404("Tipo de unidade inexistente.")
-    return JsonResponse({"unidade": unidade or "-", "custo": dinheiro(custo)})
+    return JsonResponse({"unidade": unidade or "-", "custo": dinheiro(custo), "pendente": pendente})
 
 
 def perda_lote_info_view(request, tipo, pk):

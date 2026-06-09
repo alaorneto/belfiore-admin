@@ -50,8 +50,13 @@
         return '<span class="money-cell"><span class="money-cell__currency">R$</span><span class="money-cell__value">' + escapeHTML(amount) + "</span></span>";
     }
 
+    function pendenteBadge() {
+        return '<span class="belf-badge belf-badge--amber">Sem preço de compra</span>';
+    }
+
     window.GestaoAdmin.displayElement = displayElement;
     window.GestaoAdmin.decimalBR = decimalBR;
     window.GestaoAdmin.moneyBR = moneyBR;
     window.GestaoAdmin.moneyMarkup = moneyMarkup;
+    window.GestaoAdmin.pendenteBadge = pendenteBadge;
 })();

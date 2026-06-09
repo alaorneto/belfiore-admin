@@ -114,6 +114,23 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `+ valor_lucro_unitario` → `preco_sugerido_unitario`). É o que torna o relatório
   "Distribuição da receita" (`services/relatorios.py`) e o painel (`vendas_no_periodo`)
   historicamente corretos — sem ela, editar um produto mudaria o "custo" de vendas antigas.
+- **`tem_custo_pendente`** — propriedade booleana que sinaliza que um item ainda não tem
+  preço de referência porque nunca houve compra registrada (`preco_unitario_atual == 0`).
+  Existe em 4 classes e propaga-se pela cadeia de composição:
+  - `ItemPrecificavel` (Ingrediente/Consumivel): `not self.preco_unitario_atual`.
+  - `ComponenteComCustoMixin` (vínculos ReceitaIngrediente, ProdutoIngrediente, etc.):
+    delega para `_item_base.tem_custo_pendente`.
+  - `Receita`: True se qualquer ingrediente direto **ou** sub-receita (`receitas_base`)
+    tiver pendência.
+  - `Produto`: True se qualquer receita, ingrediente direto ou consumível vinculado
+    tiver pendência.
+  No admin, `_custo_ou_pendente_html()` exibe badge amber "Sem preço de compra" no lugar do
+  valor em cada linha inline; `ReceitaAdmin.custo_total_formatado` e
+  `ProdutoAdmin._resumo_custo` fazem o mesmo nos totais ("Preços incompletos" no produto).
+  O endpoint `unidade_automatica_view` retorna `"pendente": bool` no JSON; o JS
+  (`receita-admin-live.js` / `produto-admin.js`) usa isso para substituir o custo pelo
+  badge e bloquear o resumo de preços do produto enquanto houver linha pendente
+  (`temLinhaPendente()` detecta via `data-produto-pendente="1"`).
 - Mixins-chave em `models.py`: `TimeStampedModel`, `ValidatedSaveMixin` (roda `full_clean`
   em todo save), `ComponenteComCustoMixin` (custo/quantidade dos vínculos receita/produto),
   `ItemPrecificavel` (base de Ingrediente/Consumivel), `LoteEstoqueModel`.
@@ -262,6 +279,27 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (alerta de "pendente de compra" em Receitas e Produtos): quando um
+  ingrediente ou consumível nunca foi comprado (`preco_unitario_atual == 0`), o custo
+  desse item é zero — e zero é um valor enganoso. A solução foi a propriedade
+  `tem_custo_pendente` em 4 classes (`ItemPrecificavel`, `ComponenteComCustoMixin`,
+  `Receita`, `Produto`) que propaga a pendência pela cadeia de composição (incluindo
+  sub-receitas recursivamente). No admin: helper `_custo_ou_pendente_html()` exibe badge
+  amber "Sem preço de compra" em cada linha inline de custo; `custo_total_formatado` da
+  changelist de Receitas e `_resumo_custo` do Produto mostram badge "Preços incompletos"
+  nos totais. No JS (`receita-admin-live.js`, `produto-admin.js`): o endpoint
+  `unidade_automatica_view` retorna `"pendente": bool`; `setCusto()` usa
+  `utils.pendenteBadge()` quando pendente e marca `data-produto-pendente="1"` na célula;
+  `temLinhaPendente()` detecta via seletor CSS; `setResumoPendente()` substitui todos os
+  spans de resumo pelo badge. Sem migração. Suíte: **137 testes** (16 novos em
+  `CustoPendenteTests`: modelo, API JSON e exibição no admin).
+- **2026-06** (relatório "Distribuição da receita" — fim da linha "Receitas"): o custo
+  de receitas usadas como componentes de produto (`custo_receitas_unitario`) passou a ser
+  redistribuído proporcionalmente em Ingredientes e Trabalho (mão de obra) usando as
+  frações de custo reais de cada Receita (imutável → fração atual == histórica). A linha
+  "Receitas (massas e preparos)" foi removida do relatório. Helper `_fracoes_custo_receita()`
+  em `services/relatorios.py` faz a redistribuição recursiva para sub-receitas. Testes
+  atualizados (valores de Ingredientes e Trabalho crescem; "Receitas" não aparece mais).
 - **2026-06** (usabilidade dos cadastros — terminologia, ajuda contextual e mensagens):
   a partir de uma análise de usabilidade dos fluxos de Receitas/Compras/Apresentações
   (sócias acham os cadastros complicados), revisão de **terminologia visível** para

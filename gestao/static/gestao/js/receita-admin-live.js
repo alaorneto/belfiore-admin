@@ -56,12 +56,13 @@
         utils.displayElement(cell, "unidade", "receita").textContent = unidade || "-";
     }
 
-    function setCusto(row, custo) {
+    function setCusto(row, custo, pendente) {
         const cell = row && row.querySelector(".field-custo_formatado");
         if (!cell) {
             return;
         }
-        utils.displayElement(cell, "custo", "receita").innerHTML = utils.moneyMarkup(custo || "-");
+        const display = utils.displayElement(cell, "custo", "receita");
+        display.innerHTML = pendente ? utils.pendenteBadge() : utils.moneyMarkup(custo || "-");
     }
 
     function tipoDoSelect(select) {
@@ -120,10 +121,10 @@
             }
             const data = await response.json();
             setUnidade(row, data.unidade);
-            setCusto(row, data.custo);
+            setCusto(row, data.custo, data.pendente);
         } catch (error) {
             setUnidade(row, "-");
-            setCusto(row, "-");
+            setCusto(row, "-", false);
         }
     }
 
