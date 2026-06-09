@@ -12,6 +12,7 @@ wheels/
 # Local database
 db.sqlite3
 
-# Uploads de mídia (fotos de produtos, etc.) — vivem no servidor, não no repo
-media/
-staticfiles/
+# Uploads de mídia (fotos de produtos, etc.) — vivem no servidor, não no repo.
+# Ancorado na raiz (/) para NÃO ignorar a pasta de docs ops/media/.
+/media/
+/staticfiles/
