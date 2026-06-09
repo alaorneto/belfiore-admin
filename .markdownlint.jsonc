@@ -1,0 +1,23 @@
+{
+  // Configuração do markdownlint para os documentos do projeto (docs/, MEMORY.md,
+  // CLAUDE.md, ops/…). Estes são docs operacionais em pt-BR, escritos num estilo
+  // compacto e proposital. Mantemos os padrões do markdownlint e relaxamos apenas as
+  // regras que (a) geram falso positivo aqui ou (b) brigam com esse estilo — para o
+  // editor não poluir com avisos cosméticos.
+  "default": true,
+
+  // MD033 (no-inline-html): FALSO POSITIVO. Usamos <produto>, <insumo>, <fornecedor>,
+  // <N> como PLACEHOLDERS em prosa/exemplos, não como HTML de verdade.
+  "MD033": false,
+
+  // MD060 (table-column-style): regra nova e muito pedante sobre o espaçamento dos
+  // "|" nas tabelas; o estilo compacto (|---|---|) é GFM válido e intencional.
+  "MD060": false,
+
+  // As regras abaixo são de formatação e conflitam com o estilo compacto destes docs
+  // (títulos e listas sem linhas em branco extras, indentação/numeração próprias).
+  "MD007": false, // ul-indent: indentação de listas aninhadas
+  "MD022": false, // blanks-around-headings: linha em branco ao redor de títulos
+  "MD029": false, // ol-prefix: numeração de listas ordenadas
+  "MD032": false  // blanks-around-lists: linha em branco ao redor de listas
+}
