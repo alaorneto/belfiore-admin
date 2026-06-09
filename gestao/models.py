@@ -37,6 +37,17 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from .utils.formatacao import formatar_data_br, formatar_lote
+from .utils.imagens import LADO_MAX_MINIATURA, LADO_MAX_PRINCIPAL, redimensionar
+
+
+def caminho_foto(instance, filename):
+    """Organiza os uploads por modelo: ``fotos/<modelo>/<arquivo>``."""
+    return f"fotos/{instance._meta.model_name}/{filename}"
+
+
+def caminho_foto_miniatura(instance, filename):
+    """Miniaturas num subdiretório próprio: ``fotos/<modelo>/miniaturas/<arquivo>``."""
+    return f"fotos/{instance._meta.model_name}/miniaturas/{filename}"
 
 
 class TimeStampedModel(models.Model):
@@ -60,6 +71,35 @@ class ValidatedSaveMixin:
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+
+class ComFotoMixin:
+    """Redimensiona automaticamente os campos de imagem ao salvar.
+
+    Declare ``campos_foto`` como ``{nome_do_campo: lado_maximo_em_px}``. No ``save``,
+    cada campo que recebeu um **novo upload** (ainda não gravado no storage) é
+    reduzido para caber no lado máximo, mantendo as páginas leves. Campos já
+    persistidos não são reprocessados (guarda por ``_committed``), evitando recompressão
+    a cada save e laços de gravação.
+    """
+
+    campos_foto = {"foto": LADO_MAX_PRINCIPAL}
+
+    def save(self, *args, **kwargs):
+        for nome_campo, max_lado in self.campos_foto.items():
+            self._processar_campo_foto(nome_campo, max_lado)
+        super().save(*args, **kwargs)
+
+    def _processar_campo_foto(self, nome_campo, max_lado):
+        field = getattr(self, nome_campo, None)
+        # _committed é False só quando um arquivo novo foi atribuído e ainda não salvo.
+        if not field or getattr(field, "_committed", True):
+            return
+        resultado = redimensionar(field, max_lado)
+        if resultado is None:
+            return
+        conteudo, nome = resultado
+        field.save(nome, conteudo, save=False)
 
 
 class ComponenteComCustoMixin:
@@ -223,12 +263,19 @@ class StatusVenda(models.TextChoices):
     CANCELADA = "cancelada", "Cancelada"
 
 
-class Fornecedor(TimeStampedModel):
+class Fornecedor(ComFotoMixin, TimeStampedModel):
     identificador = models.CharField(max_length=50, unique=True)
     nome = models.CharField(max_length=150)
     endereco = models.TextField(blank=True)
     telefone = models.CharField(max_length=30, blank=True)
     pessoa_contato = models.CharField(max_length=120, blank=True)
+    foto = models.ImageField(
+        "foto",
+        upload_to=caminho_foto,
+        null=True,
+        blank=True,
+        help_text="Opcional. A imagem é redimensionada automaticamente ao salvar.",
+    )
 
     class Meta:
         ordering = ["nome"]
@@ -263,7 +310,7 @@ class CategoriaConsumivel(TimeStampedModel):
         return self.nome
 
 
-class ItemPrecificavel(TimeStampedModel):
+class ItemPrecificavel(ComFotoMixin, TimeStampedModel):
     """Base para itens comprados e estocados (ingredientes e consumíveis).
 
     Mantém a **unidade de estoque** (calculada automaticamente a partir das
@@ -300,6 +347,13 @@ class ItemPrecificavel(TimeStampedModel):
         help_text="Média do custo das últimas 3 compras (atualizado automaticamente).",
     )
     ultima_compra_em = models.DateField(null=True, blank=True, editable=False)
+    foto = models.ImageField(
+        "foto",
+        upload_to=caminho_foto,
+        null=True,
+        blank=True,
+        help_text="Opcional. A imagem é redimensionada automaticamente ao salvar.",
+    )
 
     class Meta:
         abstract = True
@@ -689,7 +743,7 @@ class CompraItem(TimeStampedModel):
         return f"{item} - {self.quantidade} {unidade}"
 
 
-class Receita(ValidatedSaveMixin, TimeStampedModel):
+class Receita(ComFotoMixin, ValidatedSaveMixin, TimeStampedModel):
     """Fórmula que rende uma quantidade (``rendimento_quantidade`` na ``rendimento_unidade``).
 
     O custo total soma ingredientes, receitas componentes e mão de obra; dividido
@@ -707,6 +761,13 @@ class Receita(ValidatedSaveMixin, TimeStampedModel):
     )
     rendimento_unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices)
     modo_preparo = models.TextField(blank=True)
+    foto = models.ImageField(
+        "foto",
+        upload_to=caminho_foto,
+        null=True,
+        blank=True,
+        help_text="Opcional. A imagem é redimensionada automaticamente ao salvar.",
+    )
 
     class Meta:
         ordering = ["nome"]
@@ -1022,6 +1083,16 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
         """Preço efetivo de venda: o manual, se informado; senão o sugerido."""
         return self.preco_venda_manual if self.preco_venda_manual is not None else self.preco_sugerido
 
+    @property
+    def foto_principal(self):
+        """A foto destacada do produto (a marcada como principal, senão a primeira).
+
+        A ordenação de ``ProdutoFoto`` (``-principal``, ``ordem``, ``id``) garante que
+        ``.first()`` devolva a principal quando existir. Usada na grade de cartões da
+        lista de produtos e no resumo do formulário.
+        """
+        return self.fotos.first()
+
     def __str__(self):
         return self.nome
 
@@ -1058,6 +1129,52 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
             )
 
         return receitas, ingredientes, consumiveis
+
+
+class ProdutoFoto(TimeStampedModel):
+    """Foto de um produto para a vitrine (lista de produtos em cartões).
+
+    Um produto pode ter várias fotos; a marcada como ``principal`` (ou, na falta,
+    a de menor ``ordem``) é a que aparece na lista. No ``save``, a imagem enviada é
+    redimensionada (lado maior ~1600 px) e gera-se uma ``miniatura`` (~500 px) para
+    as listas/cartões, mantendo as páginas leves.
+    """
+
+    produto = models.ForeignKey(Produto, on_delete=models.CASCADE, related_name="fotos")
+    imagem = models.ImageField("imagem", upload_to=caminho_foto)
+    miniatura = models.ImageField(
+        upload_to=caminho_foto_miniatura,
+        editable=False,
+        null=True,
+        blank=True,
+    )
+    legenda = models.CharField("legenda", max_length=120, blank=True)
+    principal = models.BooleanField(
+        "foto principal",
+        default=False,
+        help_text="Marque a foto que deve aparecer na lista de produtos.",
+    )
+    ordem = models.PositiveIntegerField("ordem", default=0)
+
+    class Meta:
+        ordering = ["-principal", "ordem", "id"]
+        verbose_name = "foto do produto"
+        verbose_name_plural = "fotos do produto"
+
+    def __str__(self):
+        return self.legenda or (f"Foto #{self.pk}" if self.pk else "Foto do produto")
+
+    def save(self, *args, **kwargs):
+        # Só (re)processa quando há um upload novo (ainda não gravado no storage).
+        if self.imagem and not getattr(self.imagem, "_committed", True):
+            mini = redimensionar(self.imagem, LADO_MAX_MINIATURA)
+            principal = redimensionar(self.imagem, LADO_MAX_PRINCIPAL)
+            if principal:
+                self.imagem.save(principal[1], principal[0], save=False)
+            if mini:
+                conteudo, nome = mini
+                self.miniatura.save(f"thumb_{nome}", conteudo, save=False)
+        super().save(*args, **kwargs)
 
 
 class ProdutoReceita(ComponenteComCustoMixin, ValidatedSaveMixin, TimeStampedModel):
@@ -1764,13 +1881,20 @@ class PerdaEstoque(TimeStampedModel):
         return f"Perda {self.quantidade} - {self.lote}"
 
 
-class Cliente(TimeStampedModel):
+class Cliente(ComFotoMixin, TimeStampedModel):
     nome = models.CharField(max_length=150)
     email = models.EmailField(blank=True)
     telefone = models.CharField(max_length=30, blank=True)
     cpf = models.CharField(max_length=14, blank=True, unique=True, null=True)
     endereco = models.TextField(blank=True)
     observacoes = models.TextField(blank=True)
+    foto = models.ImageField(
+        "foto",
+        upload_to=caminho_foto,
+        null=True,
+        blank=True,
+        help_text="Opcional. A imagem é redimensionada automaticamente ao salvar.",
+    )
 
     class Meta:
         ordering = ["nome"]

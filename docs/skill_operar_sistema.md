@@ -57,9 +57,12 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
   - **Cadastros básicos** — *Ingredientes*, *Consumíveis*, *Profissionais*, *Categorias de
     ingredientes*, *Categorias de consumíveis*.
   - **Administração e autorização** — *Usuários*, *Grupos* (uso restrito; normalmente não mexer).
-- **Tela de lista (changelist):** campo de **busca** no topo, **filtros** à direita, colunas
-  formatadas (dinheiro com `R$` e vírgula, quantidades com unidade, selos coloridos de status/
-  validade), botão **"+ Adicionar"** no canto. Clicar numa linha abre o formulário.
+- **Tela de lista (changelist):** campo de **busca** no topo, **filtros** à direita, dados
+  formatados (dinheiro com `R$` e vírgula, quantidades com unidade, selos coloridos de status/
+  validade), botão **"+ Adicionar"** no canto. As linhas são **cartões** e **o cartão inteiro
+  é clicável** (abre o formulário do registro). A **lista de Produtos** é uma **vitrine de
+  cartões** (foto, nome, descrição curta e preço de venda — sem as colunas de custo); o detalhe
+  de custos fica no formulário do produto.
 - **Formulário (add/change):** campos do cabeçalho + **seções "inline"** (tabelas de itens
   filhos, ex.: itens de uma compra). Botões no rodapé: **"Salvar"**, **"Salvar e continuar
   editando"**, **"Salvar e adicionar outro(a)"**. Para adicionar itens num inline, usar
@@ -73,6 +76,17 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
   ou ingrediente/consumível sem forma de compra ativa), o sistema exibe um **aviso azul** no
   topo explicando a ordem de montagem e pré-requisitos — ler antes de preencher, pois já
   antecipa o que precisa existir antes.
+- **Selo "Sem preço de compra" / "Preços incompletos" (âmbar):** quando um ingrediente/
+  consumível **nunca teve compra registrada**, ele ainda não tem preço de referência — o custo
+  da linha aparece como um **selo âmbar "Sem preço de compra"** (em vez de R$ 0,00), e a receita/
+  produto que o usa mostra **"Preços incompletos"** no lugar do custo total. **Não é R$ 0,00 de
+  verdade** — falta lançar a primeira compra daquele insumo. Ao ver isso numa consulta, avisar:
+  *"O preço do <produto> ainda não pode ser calculado porque o(a) <insumo> nunca foi comprado(a);
+  assim que lançarmos uma compra dele, o custo aparece."*
+- **Fotos:** o **Produto** pode ter **várias fotos** (a marcada como **principal** aparece no
+  cartão da lista); ingredientes, consumíveis, receitas, fornecedores e clientes têm um campo
+  **Foto** opcional. As imagens são **redimensionadas automaticamente** ao salvar (pode mandar a
+  foto do celular sem se preocupar com o tamanho).
 - **Registros bloqueados (imutáveis):** quando um registro já tem histórico (ex.: receita já
   produzida, compra que já movimentou estoque), a tela exibe um **aviso azul** e os campos
   ficam **somente leitura**; receitas oferecem o link **"Criar nova … a partir desta"**.
@@ -244,10 +258,15 @@ fracionada, farinha a granel):
 
 ### 6.3 Produtos
 - *Receitas → Produtos → + Adicionar*: `nome` (único), `descrição`, `modo de preparo`, `ativo`.
-- Inlines: **Receitas do produto**, **Ingredientes adicionais**, **Consumíveis**, **Mão de obra do produto**,
-  **Adicionais percentuais** (tipo + `percentual`).
+- Inlines: **Fotos** (várias; marcar uma como **principal** — é a que aparece na vitrine da
+  lista), **Receitas do produto**, **Ingredientes adicionais**, **Consumíveis**, **Mão de obra
+  do produto**, **Adicionais percentuais** (tipo + `percentual`).
+- Para adicionar foto: em **Fotos**, **"Adicionar outro(a)"** → escolher o arquivo de `imagem`
+  (opcional: `legenda`, `principal`, `ordem`). A imagem é redimensionada sozinha ao salvar.
 - Seção **"Resumo de custos"**: `margem de lucro (%)` e, opcional, `preço de venda manual`
-  (sobrepõe o sugerido). Preço sugerido/venda são calculados (conferir).
+  (sobrepõe o sugerido). Preço sugerido/venda são calculados (conferir). Se aparecer
+  **"Preços incompletos"** aqui, algum insumo nunca foi comprado (ver §2) — lançar a compra dele
+  antes de confiar no preço.
 - Produto **pode ser editado livremente** mesmo já produzido/vendido — não há bloqueio nem
   "criar nova versão" aqui (cada venda já guarda sua própria fotografia de custo, então
   editar o produto depois não distorce vendas/relatórios passados).
@@ -300,16 +319,18 @@ para **consultar**, mas deve dizer **de onde** tirou o dado.
 - **Saldo de estoque de um item:** *Estoque → Painel de estoque* (abas Produtos/Receitas/
   Ingredientes/Consumíveis) ou o **Detalhe do estoque** (lotes + extrato de entradas/saídas +
   saldo + validade). Ex.: "Você tem **4,73 kg** de Massa X (lote #…, validade dd/mm)."
-- **Preço de um produto:** *Receitas → Produtos* (colunas de custo, margem, **preço sugerido** e
-  **preço de venda**) ou o formulário do produto (Resumo de custos).
+- **Preço de um produto:** *Receitas → Produtos* — o **cartão** do produto mostra a foto, o nome
+  e o **preço de venda**. Para o detalhe (custos, margem, **preço sugerido**, adicionais), abrir
+  o produto e ver a seção **"Resumo de custos"**.
 - **Preço médio/custo de um ingrediente:** *Cadastros básicos → Ingredientes* (coluna **Preço
   médio (últimas 3 compras)** e **Última compra em**).
 - **Histórico de compras/vendas/produções:** as respectivas listas (com filtros por data,
   fornecedor, status, etc.).
 - **Distribuição da receita por mês** ("para onde foi o dinheiro?"): *Relatórios → Distribuição
-  da receita* — mostra como a receita total do mês se divide entre componentes de custo
-  (receitas/preparos, ingredientes, consumíveis, mão de obra), adicionais percentuais e lucro
-  residual. Filtrar por `?mes=AAAA-MM` ou pelo campo na página.
+  da receita* — mostra como a receita total do mês se divide entre **ingredientes**,
+  **consumíveis**, **mão de obra**, os **adicionais percentuais** e o **lucro** (residual). O
+  custo das receitas/preparos usados nos produtos é **diluído** em ingredientes e mão de obra
+  (não há linha "Receitas" separada). Filtrar por `?mes=AAAA-MM` ou pelo campo na página.
 - **Próximos vencimentos / estoque baixo:** *Painel* (cards e tabelas) ou *Painel de estoque*.
 - **Dúvidas sobre como o sistema funciona:** explicar com base em §2 e §2.1 (fluxo, unidades,
   preço médio, FEFO, imutabilidade) — em linguagem simples, sem jargão técnico desnecessário.

@@ -16,8 +16,12 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Stack e como rodar
 
-- **Python 3.13**, **Django 6.x**, **django-unfold**, **gunicorn**. Banco: **SQLite**
-  (`db.sqlite3`). Gerenciado com **uv** (`uv.lock`, `pyproject.toml`).
+- **Python 3.13**, **Django 6.x**, **django-unfold**, **gunicorn**, **Pillow** (fotos).
+  Banco: **SQLite** (`db.sqlite3`). Gerenciado com **uv** (`uv.lock`, `pyproject.toml`).
+- **Mídia (uploads)**: `MEDIA_URL`/`MEDIA_ROOT` lêem `DJANGO_MEDIA_URL`/`DJANGO_MEDIA_ROOT`
+  (default `/media/` e `media/` na raiz). Em DEBUG o `runserver` serve `/media/`
+  (`config/urls.py`); em produção é o nginx, com o diretório em `shared/media` — ver
+  "Infraestrutura e Deploy" e `ops/media/`. `media/` não é versionado.
 - Idioma/locale: **pt-BR** (formatos de data/número brasileiros; rótulos em português).
 - Comandos:
   - Rodar dev server: `uv run python manage.py runserver` (porta 8000; admin em `/admin/`).
@@ -37,6 +41,8 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   distribuição da receita por componente de custo), todos lendo da fotografia congelada
   de custo da venda (`VendaItemCusto`), não do custo atual do produto.
 - `gestao/utils/formatacao.py` — formatação pt-BR (dinheiro, quantidade+unidade, datas, CPF/telefone).
+- `gestao/utils/imagens.py` — `redimensionar()` (Pillow): reduz a imagem enviada (lado máximo)
+  e gera miniatura; usado pelo `ComFotoMixin` (foto única) e por `ProdutoFoto.save`.
 - `gestao/unfold_filters.py` — filtros customizados do admin.
 - `gestao/static/gestao/css/design-tokens.css` — **sistema de layout centralizado**: todos os
   tokens (`--belf-*`) de cor (claro/escuro), espaçamento, raio, larguras numéricas, links e
@@ -44,6 +50,20 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `.belf-notice`, `.money-cell`, `.quantity-unit`, ...). Carregado global via `UNFOLD["STYLES"]`.
 - `gestao/static/gestao/css/admin-theme.css` e `*-admin*.css` — estilos por tela; **consomem os
   tokens** (`var(--belf-*)`), sem cores/medidas fixas.
+- `gestao/static/gestao/css/listas-admin.css` (global) — **linhas-cartão** das listas
+  (escopo `:is(body.change-list, .estoque-painel) .result-list`, só no desktop; remove a
+  "caixa" externa do contêiner via `[data-simplebar]:has(.result-list)`) + **vitrine de
+  cartões** dos produtos (`.belf-produto-*`, preço alinhado à direita) + preview de foto
+  nos formulários (`.belf-foto-preview`).
+- `gestao/static/gestao/js/listas-admin.js` (global, `UNFOLD["SCRIPTS"]`) — torna a **linha
+  inteira** das listas clicável (navega para o detalhe ao clicar fora de controles), nas
+  changelists e no painel de estoque (ambos `.result-list`).
+- `gestao/templates/admin/change_list.html` — cópia do template do Unfold; a caixa de
+  busca teve o `lg:-mb-8/lg:pb-11/rounded-t` trocados por uma caixa normal (`rounded-default`)
+  para não sobrepor os cartões/resultados abaixo (mesma correção em `estoque_painel.html`).
+- `gestao/templates/admin/gestao/produto_change_list.html` — sobrescreve só o
+  `{% block result_list %}` para renderizar a grade de cartões da lista de produtos
+  (dados prontos vêm de `ProdutoAdmin.changelist_view` → `produto_cards`).
 - `gestao/static/gestao/js/*.js` — cálculo "ao vivo" nos formulários (receita, produto, venda, perda).
 - `gestao/tests.py` — suíte de testes (≈95 testes; cobre precificação, estoque, admin, dashboard).
 - `gestao/migrations/0001_initial.py` — inclui categorias iniciais (seed).
@@ -54,6 +74,9 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   acesso por variáveis de ambiente `BELFIORE_ADMIN_*`, fluxo tela a tela de cada cadastro,
   regras de validade média e apresentação "Granel", consultas; manter §2–§9 alinhadas ao código).
 - `ops/backup/` — rotina de backup do banco em produção (script + units systemd + README).
+- `ops/media/README.md` — passos (pendentes) para a mídia (uploads) em produção: diretório
+  persistente em `shared/media`, `DJANGO_MEDIA_ROOT`, link no `deploy.sh` e `location /media/`
+  no nginx.
 
 ## Modelo de domínio (fluxo)
 
@@ -69,7 +92,11 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
    (`ReceitaReceita`) e mão de obra (`ReceitaTrabalho`); rendem uma quantidade
    (`rendimento_quantidade`/`rendimento_unidade`). Custo total ÷ rendimento = custo por unidade.
 3. **Produtos** (`Produto`): somam receitas, ingredientes, consumíveis e trabalho, aplicam
-   **adicionais percentuais** e **margem de lucro** → preço de venda.
+   **adicionais percentuais** e **margem de lucro** → preço de venda. Podem ter **várias
+   fotos** (`ProdutoFoto`, `related_name="fotos"`): cada uma com `imagem` + `miniatura`
+   (gerada no `save`), `legenda`, `principal` e `ordem`. `Produto.foto_principal` devolve a
+   marcada como principal (senão a primeira, pela ordenação `-principal, ordem, id`) e
+   alimenta a **vitrine de cartões** da lista de produtos.
 4. **Produção**: `ProducaoReceita` e `ProducaoProduto` consomem lotes (**FEFO** — primeiro a
    vencer, primeiro a sair) e geram `LoteReceita`/`LoteProduto`.
 5. **Vendas** (`Venda` + `VendaItem`): ao ficarem prontas/entregues, **reservam** (debitam)
@@ -157,6 +184,20 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   usam colunas de largura fixa (número à direita, unidade ao lado); as células de tabela que os
   contêm são alinhadas à direita por `td:has(...)` em `admin-theme.css`. Em telas de exibição,
   quantidade sempre vem junto da unidade (ex.: "500 g"), nunca em coluna separada.
+- **Lista de produtos é grade de cartões, não tabela**: `ProdutoAdmin` usa
+  `change_list_template = "admin/gestao/produto_change_list.html"` e monta os cartões em
+  `changelist_view` (`produto_cards`). Logo, **a changelist de produtos não tem as colunas/
+  `data-produto-summary` da tabela** — testes/expectativas sobre a lista de produtos devem
+  olhar `.belf-produto-*` (nome, `.belf-produto-card__preco`), não a tabela. O `list_display`
+  continua existindo (usado por buscas/ordenação internas), mas não é renderizado como tabela.
+- **`format_html` exige args/kwargs**: `format_html("<span>...</span>")` sem placeholders
+  levanta `TypeError`. Para HTML estático use `mark_safe(...)`; `format_html` só com `{}`.
+- **Data migration que usa modelos reais quebra ao ganhar colunas novas**: migrações que
+  iteram `Model.objects.all()` dos modelos **reais** (ex.: `0003_recalcular_preco_medio`)
+  passam a selecionar colunas adicionadas depois (ex.: `foto`, na 0007) que ainda não existem
+  naquele ponto → "no such column" ao recriar o banco (testes). Padrão adotado: listar os
+  **PKs via `apps.get_model`** (histórico, sem a coluna nova) e só então operar com o modelo
+  real — num banco recém-criado a lista vem vazia e nada é selecionado do modelo real.
 
 ## Convenções
 
@@ -247,15 +288,21 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ### Riscos operacionais conhecidos
 
-- **Backup do banco** (`/srv/belfiore-admin/shared/db.sqlite3`): rotina **local** versionada
-  no repo em **`ops/backup/`** (script `sqlite3 .backup` + `systemd timer` diário às 03:30,
-  cópias gz rotacionadas em `/srv/belfiore-admin/backups`). Suporta **envio offsite opcional**
-  (rsync/scp ou rclone) via `/etc/belfiore-backup.env` (`BELFIORE_OFFSITE_*`). [confirmado — versionado]
+- **Backup do banco + mídia** (`shared/db.sqlite3` e `shared/media`): rotina **local** versionada
+  no repo em **`ops/backup/`** (banco via `sqlite3 .backup`; mídia via `.tar.gz` — pulada se a
+  pasta não existir; `systemd timer` diário às 03:30, cópias gz/tar.gz rotacionadas em
+  `/srv/belfiore-admin/backups`). Suporta **envio offsite opcional** (rsync/scp ou rclone, envia
+  ambos) via `/etc/belfiore-backup.env` (`BELFIORE_OFFSITE_*`). [confirmado — versionado]
   ⚠️ **Pendente: instalar as units no servidor** (`/etc/systemd/system/`, ver
   `ops/backup/README.md`) e, se quiser offsite, definir o destino — enquanto não instalado,
   **não há backup rodando**.
 - Sem ambiente de homologação: mudanças vão direto de `main` para produção — validar bem
   localmente antes de fazer push em `main`.
+- **Mídia (uploads de fotos) ainda não configurada no servidor** [pendente]: o código já lê
+  `DJANGO_MEDIA_ROOT`, mas falta criar `shared/media`, setar a env, linkar no `deploy.sh` e
+  adicionar `location /media/` no nginx (passos em `ops/media/README.md`). **Enquanto não
+  feito, fotos enviadas em produção se perdem no próximo deploy ou dão 404.** O backup
+  (`ops/backup/`) **já inclui** `shared/media` (`.tar.gz`), bastando a pasta existir.
 
 ### A confirmar / preencher
 
@@ -279,6 +326,26 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (listas com personalidade + fotos de produto): as changelists deixaram de ser
+  "tabelas quadradonas" e ganharam **linhas-cartão** (CSS `listas-admin.css`, escopado a
+  `body.change-list`, só desktop: espaçamento entre linhas, fundo/sombra de cartão, coluna
+  primária em destaque). A **lista de produtos** virou uma **vitrine de cartões** (foto, nome,
+  descrição curta, preço de venda) via `ProdutoAdmin.change_list_template` +
+  `changelist_view` (`produto_cards`) + `produto_change_list.html`. Suporte a **upload de
+  foto**: novo modelo **`ProdutoFoto`** (várias por produto, com `miniatura` gerada no save) e
+  campo `foto` único em Ingrediente/Consumível (via `ItemPrecificavel`), Fornecedor, Cliente e
+  Receita — só o Produto tem o layout-vitrine; os demais foram **preparados**. Imagens são
+  **redimensionadas no upload** (Pillow, `utils/imagens.py` + `ComFotoMixin`/`ProdutoFoto.save`).
+  Config de mídia em `settings.py`/`urls.py` (`MEDIA_URL`/`MEDIA_ROOT`); produção **pendente**
+  (`ops/media/`). Migração `0007` (campos `foto` + `ProdutoFoto`); `0003` ajustada para
+  continuar replayável (lista PKs via modelo histórico). Dependência nova: **Pillow**.
+  Suíte: **143 testes** (6 novos em `FotosTests`; 1 teste da lista de produtos atualizado para
+  os cartões). Tokens novos em `design-tokens.css`: `--belf-card-*`, `--belf-shadow*`.
+  Ajustes de acabamento (após feedback): removida a "caixa" externa do contêiner para os
+  cartões flutuarem (sem encostar na borda); corrigida a caixa de busca que sobrepunha os
+  cartões (`change_list.html`/`estoque_painel.html`); **linha inteira clicável**
+  (`listas-admin.js`); preço do cartão de produto alinhado à direita; o **painel de estoque**
+  passou a seguir o mesmo padrão (escopo `.estoque-painel`).
 - **2026-06** (alerta de "pendente de compra" em Receitas e Produtos): quando um
   ingrediente ou consumível nunca foi comprado (`preco_unitario_atual == 0`), o custo
   desse item é zero — e zero é um valor enganoso. A solução foi a propriedade

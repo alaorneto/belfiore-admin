@@ -30,8 +30,10 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import formats, timezone
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.http import unquote
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
+from unfold.admin import StackedInline as UnfoldStackedInline
 from unfold.admin import TabularInline as UnfoldTabularInline
 from .unfold_filters import (
     AutocompleteSelectFilter,
@@ -83,6 +85,7 @@ from .models import (
     Produto,
     ProdutoAdicionalPercentual,
     ProdutoConsumivel,
+    ProdutoFoto,
     ProdutoIngrediente,
     ProdutoReceita,
     ProdutoTrabalho,
@@ -170,6 +173,13 @@ def _custo_ou_pendente_html(custo, pendente):
     if pendente:
         return badge_html("Sem preço de compra", "amber")
     return dinheiro_html(custo)
+
+
+def foto_preview_html(field_file, alt=""):
+    """Miniatura ``<img>`` de um campo de imagem, ou um espaço "Sem imagem"."""
+    if not field_file:
+        return mark_safe('<span class="belf-foto-preview belf-foto-preview--vazia">Sem imagem</span>')
+    return format_html('<img src="{}" alt="{}" class="belf-foto-preview">', field_file.url, alt)
 
 
 def unidade_lote(lote):
@@ -336,6 +346,10 @@ class ModelAdmin(LocalizedAdminFieldsMixin, UnfoldModelAdmin):
 
 
 class TabularInline(LocalizedAdminFieldsMixin, UnfoldTabularInline):
+    extra = 0
+
+
+class StackedInline(LocalizedAdminFieldsMixin, UnfoldStackedInline):
     extra = 0
 
 
@@ -1452,8 +1466,21 @@ class LoteProdutoInline(TabularInline):
         return dinheiro_html(obj.custo_unitario) if obj and obj.pk else "-"
 
 
+class ProdutoFotoInline(StackedInline):
+    model = ProdutoFoto
+    fields = ["preview", "imagem", "legenda", "principal", "ordem"]
+    readonly_fields = ["preview"]
+
+    @admin.display(description="Pré-visualização")
+    def preview(self, obj):
+        if obj and obj.pk:
+            return foto_preview_html(obj.miniatura or obj.imagem, obj.legenda)
+        return foto_preview_html(None)
+
+
 @admin.register(Produto)
 class ProdutoAdmin(ModelAdmin):
+    change_list_template = "admin/gestao/produto_change_list.html"
     list_display = [
         "nome",
         "custo_componentes_formatado",
@@ -1496,6 +1523,7 @@ class ProdutoAdmin(ModelAdmin):
         ),
     )
     inlines = [
+        ProdutoFotoInline,
         ProdutoReceitaInline,
         ProdutoIngredienteInline,
         ProdutoConsumivelInline,
@@ -1506,6 +1534,37 @@ class ProdutoAdmin(ModelAdmin):
     class Media:
         css = {"all": ("gestao/css/produto-admin.css",)}
         js = ("gestao/js/admin-live-utils.js", "gestao/js/produto-admin.js")
+
+    def get_queryset(self, request):
+        # As fotos alimentam a grade de cartões da lista; prefetch evita N+1.
+        return super().get_queryset(request).prefetch_related("fotos")
+
+    def changelist_view(self, request, extra_context=None):
+        """Acrescenta ao contexto os dados já prontos de cada cartão de produto.
+
+        A lista de produtos é renderizada como uma **vitrine de cartões** (foto, nome,
+        descrição e preço) — ver ``produto_change_list.html``. Aqui montamos, a partir
+        da página atual de resultados (``cl.result_list``), os dados que o template
+        consome, com o preço já formatado em pt-BR e a URL da miniatura.
+        """
+        response = super().changelist_view(request, extra_context=extra_context)
+        cl = getattr(response, "context_data", {}).get("cl") if hasattr(response, "context_data") else None
+        if cl is None:
+            return response
+
+        cartoes = []
+        for obj in cl.result_list:
+            foto = obj.foto_principal
+            thumb = (foto.miniatura or foto.imagem) if foto else None
+            cartoes.append({
+                "obj": obj,
+                "url": reverse("admin:gestao_produto_change", args=[obj.pk]),
+                "thumb_url": thumb.url if thumb else "",
+                "preco": formatar_dinheiro(obj.preco_venda),
+                "pendente": obj.tem_custo_pendente,
+            })
+        response.context_data["produto_cards"] = cartoes
+        return response
 
     def get_change_form_alert(self, request, obj=None):
         if obj is not None:

@@ -9,13 +9,21 @@ def recalcular_preco_medio(apps, schema_editor):
     aos itens já cadastrados, para que receitas e produtos passem a usar a média
     imediatamente, sem depender de uma nova compra.
 
-    Usa os modelos reais (e não os históricos) porque o cálculo depende de propriedades de
-    conversão de unidade/custo que só existem nas classes concretas. É uma operação pontual.
+    O cálculo em si usa os modelos reais (o recálculo depende de propriedades de conversão
+    de unidade/custo que só existem nas classes concretas). Mas a *listagem* dos itens usa
+    os modelos históricos (``apps.get_model``) para obter só os PKs — assim a migração não
+    seleciona colunas que ainda não existem neste ponto do histórico (ex.: ``foto``, criada
+    numa migração posterior) e continua replayável num banco recém-criado. É pontual.
     """
     from gestao.models import Consumivel, CompraItem, Ingrediente
 
-    for item in list(Ingrediente.objects.all()) + list(Consumivel.objects.all()):
-        CompraItem.atualizar_preco_atual_do_item(item)
+    HistIngrediente = apps.get_model("gestao", "Ingrediente")
+    HistConsumivel = apps.get_model("gestao", "Consumivel")
+
+    for pk in list(HistIngrediente.objects.values_list("pk", flat=True)):
+        CompraItem.atualizar_preco_atual_do_item(Ingrediente.objects.get(pk=pk))
+    for pk in list(HistConsumivel.objects.values_list("pk", flat=True)):
+        CompraItem.atualizar_preco_atual_do_item(Consumivel.objects.get(pk=pk))
 
 
 class Migration(migrations.Migration):

@@ -1,0 +1,237 @@
+/* ============================================================================
+   BELFIORE — Listas com personalidade (linhas-cartão) + vitrine de produtos.
+   Consome só tokens --belf-*. Aplica-se às changelists do admin (body.change-list)
+   e ao painel de estoque (.estoque-painel) — ambos usam a tabela `.result-list`.
+   NÃO afeta as tabelas inline dos formulários (essas usam `.formset`, não
+   `.result-list`). O grid de produtos e os previews de foto valem em qualquer tela.
+   As regras de "linha-cartão" da tabela só entram no desktop (lg ≥ 1024px), onde o
+   Unfold usa layout de tabela; no mobile o Unfold já mostra blocos.
+   ============================================================================ */
+
+/* ---------------------------------------------------------------------------
+   1) Linhas-cartão das listas (changelists + painel de estoque)
+   --------------------------------------------------------------------------- */
+/* Linha-cartão clicável por inteiro (o JS navega ao clicar fora de controles). */
+:is(body.change-list, .estoque-painel) .result-list > tbody > tr.belf-row-clickable {
+    cursor: pointer;
+}
+
+@media (min-width: 1024px) {
+    /* Remove a "caixa" externa que envolvia a tabela (borda/fundo/sombra do contêiner
+       do Unfold), para cada linha-cartão flutuar sozinha sobre o fundo da página —
+       senão os cartões encostam na borda do contêiner e fica feio. */
+    :is(body.change-list, .estoque-painel) [data-simplebar]:has(.result-list) {
+        border: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+    }
+
+    /* Espaço vertical entre as linhas para cada uma virar um "cartão". */
+    :is(body.change-list, .estoque-painel) .result-list {
+        border-collapse: separate;
+        border-spacing: 0 0.5rem;
+    }
+
+    /* Cada grupo de linha (tbody) ganha sombra/realce de cartão. */
+    :is(body.change-list, .estoque-painel) .result-list > tbody {
+        box-shadow: var(--belf-shadow);
+        border-radius: var(--belf-radius);
+        transition: box-shadow var(--belf-transition);
+    }
+
+    :is(body.change-list, .estoque-painel) .result-list > tbody:hover {
+        box-shadow: var(--belf-shadow-hover);
+    }
+
+    /* As células formam a superfície do cartão (fundo + bordas topo/baixo). */
+    :is(body.change-list, .estoque-painel) .result-list > tbody > tr.data-row > td,
+    :is(body.change-list, .estoque-painel) .result-list > tbody > tr.data-row > th {
+        background: var(--belf-card-bg);
+        border-top: 1px solid var(--belf-card-border);
+        border-bottom: 1px solid var(--belf-card-border);
+        padding-top: 0.85rem;
+        padding-bottom: 0.85rem;
+        vertical-align: middle;
+        transition: background var(--belf-transition);
+    }
+
+    /* Arredonda e fecha as pontas do cartão (primeira e última célula). */
+    :is(body.change-list, .estoque-painel) .result-list > tbody > tr.data-row > *:first-child {
+        border-left: 1px solid var(--belf-card-border);
+        border-top-left-radius: var(--belf-radius);
+        border-bottom-left-radius: var(--belf-radius);
+    }
+
+    :is(body.change-list, .estoque-painel) .result-list > tbody > tr.data-row > *:last-child {
+        border-right: 1px solid var(--belf-card-border);
+        border-top-right-radius: var(--belf-radius);
+        border-bottom-right-radius: var(--belf-radius);
+    }
+
+    /* Realce no hover (linha inteira). */
+    :is(body.change-list, .estoque-painel) .result-list > tbody:hover > tr.data-row > td,
+    :is(body.change-list, .estoque-painel) .result-list > tbody:hover > tr.data-row > th {
+        background: var(--belf-card-bg-hover);
+    }
+
+    /* Coluna primária em destaque (nome/identidade da linha): na changelist é um
+       <th>; no painel de estoque é a primeira célula (<td>). Maior e em negrito. */
+    body.change-list .result-list > tbody > tr.data-row > th,
+    .estoque-painel .result-list > tbody > tr.data-row > td:first-child {
+        font-size: 1rem;
+        font-weight: 700;
+    }
+
+    body.change-list .result-list > tbody > tr.data-row > th a,
+    .estoque-painel .result-list > tbody > tr.data-row > td:first-child a {
+        font-weight: 700;
+        color: var(--belf-text-strong);
+    }
+
+    body.change-list .result-list > tbody > tr.data-row > th a:hover,
+    .estoque-painel .result-list > tbody > tr.data-row > td:first-child a:hover {
+        color: var(--belf-link);
+    }
+}
+
+/* ---------------------------------------------------------------------------
+   2) Vitrine de produtos (grade de cartões da lista de Produtos)
+   --------------------------------------------------------------------------- */
+.belf-produto-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--belf-space-4);
+    margin-top: var(--belf-space-4);
+}
+
+.belf-produto-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background: var(--belf-card-bg);
+    border: 1px solid var(--belf-card-border);
+    border-radius: var(--belf-radius);
+    box-shadow: var(--belf-shadow);
+    overflow: hidden;
+    transition: box-shadow var(--belf-transition), transform var(--belf-transition);
+}
+
+.belf-produto-card:hover {
+    box-shadow: var(--belf-shadow-hover);
+    transform: translateY(-2px);
+}
+
+.belf-produto-card--inativo {
+    opacity: 0.65;
+}
+
+.belf-produto-card__check {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.5rem;
+    z-index: 2;
+    display: inline-flex;
+    padding: 0.15rem;
+    border-radius: var(--belf-radius);
+    background: rgba(255, 255, 255, 0.85);
+}
+
+.dark .belf-produto-card__check {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.belf-produto-card__link {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    color: inherit;
+    text-decoration: none;
+}
+
+.belf-produto-card__foto {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: var(--belf-surface-hover);
+}
+
+.belf-produto-card__foto img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.belf-produto-card__placeholder {
+    font-size: 3rem;
+    color: var(--belf-text-muted);
+}
+
+.belf-produto-card__tag {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+}
+
+.belf-produto-card__corpo {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--belf-space-2);
+    padding: var(--belf-space-3);
+}
+
+.belf-produto-card__nome {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--belf-text-strong);
+}
+
+.belf-produto-card__desc {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--belf-text-muted);
+}
+
+.belf-produto-card__rodape {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: auto;
+}
+
+.belf-produto-card__preco {
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: var(--belf-accent-strong);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+/* ---------------------------------------------------------------------------
+   3) Pré-visualização de foto nos formulários (inline de produto e demais)
+   --------------------------------------------------------------------------- */
+.belf-foto-preview {
+    max-width: 220px;
+    max-height: 220px;
+    border: 1px solid var(--belf-card-border);
+    border-radius: var(--belf-radius);
+    object-fit: cover;
+}
+
+.belf-foto-preview--vazia {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 140px;
+    height: 100px;
+    border: 1px dashed var(--belf-card-border);
+    border-radius: var(--belf-radius);
+    background: var(--belf-surface-hover);
+    color: var(--belf-text-muted);
+    font-size: 0.8125rem;
+}

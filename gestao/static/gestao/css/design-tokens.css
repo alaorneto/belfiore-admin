@@ -36,6 +36,18 @@
     --belf-radius-pill: 999px;
     --belf-transition: 0.15s ease;
 
+    /* ---- Superfícies de cartão (linhas-cartão das listas, vitrine de produtos) ---- */
+    --belf-card-bg: var(--color-base-50, #f9fafb);
+    --belf-card-bg-hover: #ffffff;
+    --belf-card-border: var(--belf-border);
+    --belf-shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
+    /* Hover: várias camadas de baixa opacidade e desfoque crescente → queda suave
+       (degradê), em vez de uma sombra sólida. Menor que antes. */
+    --belf-shadow-hover:
+        0 1px 2px rgba(17, 24, 39, 0.04),
+        0 2px 5px rgba(17, 24, 39, 0.05),
+        0 4px 9px rgba(17, 24, 39, 0.05);
+
     /* ---- Escala de espaçamento ---- */
     --belf-space-1: 0.25rem;
     --belf-space-2: 0.5rem;
@@ -82,6 +94,17 @@
 
     --belf-link: var(--color-primary-500, #22c55e);
     --belf-link-hover: var(--color-primary-400, #4ade80);
+
+    /* ---- Superfícies de cartão (escuro) ---- */
+    --belf-card-bg: var(--color-base-800, #1f2937);
+    --belf-card-bg-hover: var(--color-base-700, #374151);
+    --belf-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+    /* Hover (escuro): camadas suaves de baixa opacidade — degradê discreto, sem o
+       "borrão" sólido anterior. */
+    --belf-shadow-hover:
+        0 1px 2px rgba(0, 0, 0, 0.30),
+        0 2px 5px rgba(0, 0, 0, 0.26),
+        0 4px 9px rgba(0, 0, 0, 0.22);
 
     /* Status — escuro: fundo translúcido + texto claro (alto contraste). */
     --belf-red-bg: rgba(239, 68, 68, 0.20);     --belf-red-fg: #fca5a5;

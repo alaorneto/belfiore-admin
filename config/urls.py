@@ -14,6 +14,8 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path
 
@@ -35,3 +37,8 @@ urlpatterns = [
     path('admin/gestao/perda-lote/<str:tipo>/<int:pk>/', admin.site.admin_view(perda_lote_info_view), name='gestao_perda_lote_info'),
     path('admin/', admin.site.urls),
 ]
+
+# Em desenvolvimento, o Django serve os uploads de mídia. Em produção é o nginx
+# que serve /media/ direto de /srv/belfiore-admin/shared/media (ver MEMORY.md).
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

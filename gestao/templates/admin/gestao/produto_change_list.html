@@ -1,0 +1,58 @@
+{% extends "admin/change_list.html" %}
+{% load i18n %}
+
+{# Lista de produtos como uma vitrine de cartões (foto, nome, descrição e preço),
+   em vez da tabela padrão. Os dados de cada cartão vêm prontos do ProdutoAdmin
+   (ver changelist_view → produto_cards). Mantemos busca, filtros, ações em massa,
+   o botão "Adicionar" e a paginação herdados de admin/change_list.html. #}
+
+{% block result_list %}
+    {% include "unfold/helpers/change_list_actions.html" %}
+
+    {% if produto_cards %}
+        <div class="belf-produto-grid">
+            {% for card in produto_cards %}
+                <article class="belf-produto-card{% if not card.obj.ativo %} belf-produto-card--inativo{% endif %}">
+                    <label class="belf-produto-card__check" title="Selecionar para ações em massa">
+                        <input type="checkbox" name="_selected_action" value="{{ card.obj.pk }}" class="action-select">
+                    </label>
+
+                    <a href="{{ card.url }}" class="belf-produto-card__link">
+                        <div class="belf-produto-card__foto">
+                            {% if card.thumb_url %}
+                                <img src="{{ card.thumb_url }}" alt="{{ card.obj.nome }}" loading="lazy">
+                            {% else %}
+                                <span class="belf-produto-card__placeholder material-symbols-outlined">bakery_dining</span>
+                            {% endif %}
+                            {% if not card.obj.ativo %}
+                                <span class="belf-produto-card__tag belf-badge belf-badge--neutral">Inativo</span>
+                            {% endif %}
+                        </div>
+
+                        <div class="belf-produto-card__corpo">
+                            <h3 class="belf-produto-card__nome">{{ card.obj.nome }}</h3>
+                            {% if card.obj.descricao %}
+                                <p class="belf-produto-card__desc">{{ card.obj.descricao|truncatechars:120 }}</p>
+                            {% endif %}
+                            <div class="belf-produto-card__rodape">
+                                {% if card.pendente %}
+                                    <span class="belf-badge belf-badge--amber">Preços incompletos</span>
+                                {% else %}
+                                    <span class="belf-produto-card__preco">{{ card.preco }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </a>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="belf-notice">
+            <span class="belf-notice__icon material-symbols-outlined md-18">info</span>
+            <div>
+                <p class="belf-notice__title">Nenhum produto por aqui ainda</p>
+                <p class="belf-notice__text">Use o botão "Adicionar produto" para cadastrar o primeiro.</p>
+            </div>
+        </div>
+    {% endif %}
+{% endblock %}

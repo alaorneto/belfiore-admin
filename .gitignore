@@ -11,3 +11,7 @@ wheels/
 
 # Local database
 db.sqlite3
+
+# Uploads de mídia (fotos de produtos, etc.) — vivem no servidor, não no repo
+media/
+staticfiles/

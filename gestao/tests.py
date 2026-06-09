@@ -1,17 +1,23 @@
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from importlib import import_module
+from io import BytesIO
 import json
+import shutil
+import tempfile
 
+from django.conf import settings
 from django.contrib import admin as django_admin
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models.deletion import ProtectedError
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import formats, timezone
+from PIL import Image
 
 from .admin import CompraItemAdminForm, DecimalInput, PerdaEstoqueAdminForm, ProdutoAdmin, unidade_automatica_view
 from .services.dashboard import dashboard_context, intervalo_mes
@@ -37,6 +43,7 @@ from .models import (
     Produto,
     ProdutoAdicionalPercentual,
     ProdutoConsumivel,
+    ProdutoFoto,
     ProdutoIngrediente,
     ProdutoReceita,
     ProdutoTrabalho,
@@ -756,9 +763,9 @@ class AdminEndpointTests(GestaoBaseTestCase):
         self.assertNotContains(response, "Custo por unidade de rendimento")
 
     def test_lista_de_produtos_mostra_preco_de_venda_calculado(self):
-        # Regressão: a lista de produtos deve exibir o preço de venda calculado a partir
-        # dos custos dos componentes (e não R$ 0,00). O preço é renderizado pelo servidor;
-        # o produto-admin.js só deve recalcular dentro do formulário, nunca na changelist.
+        # Regressão: a vitrine de produtos (grade de cartões) deve exibir o preço de venda
+        # calculado a partir dos custos dos componentes (e não R$ 0,00). O preço é
+        # renderizado pelo servidor no cartão (ver ProdutoAdmin.changelist_view).
         self.comprar_ingrediente(self.farinha, "1000", "1000.00", "2026-12-01")
         self.comprar_consumivel(self.caixa, "10", "50.00", "2026-12-01")
         self.criar_produto()  # Ravioli: 250 g de massa + 1 caixa, margem 50%
@@ -767,7 +774,8 @@ class AdminEndpointTests(GestaoBaseTestCase):
 
         self.assertEqual(response.status_code, 200)
         # custo componentes = 250 (massa) + 5 (caixa) = 255; com 50% de margem => 382,50
-        self.assertContains(response, 'data-produto-summary="preco_venda"')
+        self.assertContains(response, "belf-produto-grid")
+        self.assertContains(response, "belf-produto-card__preco")
         self.assertContains(response, "382,50")
 
     def test_formulario_de_ingrediente_renderiza_id_das_apresentacoes_existentes(self):
@@ -2492,3 +2500,90 @@ class CustoPendenteTests(GestaoBaseTestCase):
 
         self.assertContains(response, "Preços incompletos")
         self.assertContains(response, "belf-badge--amber")
+
+
+def imagem_em_memoria(nome="foto.jpg", tamanho=(1200, 900), cor=(200, 120, 60)):
+    """Gera uma imagem JPEG em memória para usar como upload nos testes."""
+    buffer = BytesIO()
+    Image.new("RGB", tamanho, cor).save(buffer, format="JPEG")
+    buffer.seek(0)
+    return SimpleUploadedFile(nome, buffer.read(), content_type="image/jpeg")
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="belfiore-test-media-"))
+class FotosTests(GestaoBaseTestCase):
+    """Fotos de produto (várias, com miniatura) e foto única dos demais cadastros."""
+
+    def setUp(self):
+        super().setUp()
+        self.usuario = get_user_model().objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="senha-segura",
+        )
+        self.client.force_login(self.usuario)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(settings.MEDIA_ROOT, ignore_errors=True)
+        super().tearDownClass()
+
+    # --- Modelo ---
+
+    def test_foto_de_produto_redimensiona_imagem_e_gera_miniatura(self):
+        produto = self.criar_produto()
+        foto = ProdutoFoto.objects.create(
+            produto=produto,
+            imagem=imagem_em_memoria(tamanho=(2400, 1800)),
+            principal=True,
+        )
+        foto.refresh_from_db()
+
+        self.assertTrue(foto.miniatura)
+        with Image.open(foto.imagem) as imagem:
+            self.assertLessEqual(max(imagem.size), 1600)
+        with Image.open(foto.miniatura) as miniatura:
+            self.assertLessEqual(max(miniatura.size), 500)
+
+    def test_foto_principal_retorna_a_marcada_como_principal(self):
+        produto = self.criar_produto()
+        ProdutoFoto.objects.create(produto=produto, imagem=imagem_em_memoria(), ordem=1)
+        principal = ProdutoFoto.objects.create(
+            produto=produto, imagem=imagem_em_memoria(), ordem=2, principal=True
+        )
+
+        self.assertEqual(produto.foto_principal, principal)
+
+    def test_foto_principal_e_none_quando_nao_ha_fotos(self):
+        produto = self.criar_produto()
+        self.assertIsNone(produto.foto_principal)
+
+    def test_foto_unica_de_ingrediente_e_redimensionada_ao_salvar(self):
+        self.farinha.foto = imagem_em_memoria(tamanho=(2400, 1800))
+        self.farinha.save()
+        self.farinha.refresh_from_db()
+
+        self.assertTrue(self.farinha.foto)
+        with Image.open(self.farinha.foto) as imagem:
+            self.assertLessEqual(max(imagem.size), 1600)
+
+    # --- Admin ---
+
+    def test_lista_de_produtos_renderiza_grade_de_cartoes_com_nome_e_preco(self):
+        self.comprar_ingrediente(self.farinha, "1000", "10.00", "2026-12-01")
+        self.comprar_consumivel(self.caixa, "10", "5.00")
+        self.farinha.refresh_from_db()
+        self.caixa.refresh_from_db()
+        produto = self.criar_produto()
+        ProdutoFoto.objects.create(produto=produto, imagem=imagem_em_memoria(), principal=True)
+
+        response = self.client.get(reverse("admin:gestao_produto_changelist"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "belf-produto-grid")
+        self.assertContains(response, produto.nome)
+        self.assertContains(response, "R$")
+
+    def test_formulario_de_fornecedor_tem_campo_de_foto(self):
+        response = self.client.get(reverse("admin:gestao_fornecedor_add"))
+        self.assertContains(response, 'name="foto"')

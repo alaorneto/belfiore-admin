@@ -164,6 +164,13 @@ USE_TZ = True
 STATIC_URL = os.environ.get("DJANGO_STATIC_URL", "/static/")
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Arquivos de mídia (uploads dos usuários: fotos de produtos, etc.).
+# Em produção, DJANGO_MEDIA_ROOT aponta para /srv/belfiore-admin/shared/media (persiste
+# entre releases) e o nginx serve /media/ direto desse diretório. Ver "Infraestrutura
+# e Deploy" no MEMORY.md.
+MEDIA_URL = os.environ.get("DJANGO_MEDIA_URL", "/media/")
+MEDIA_ROOT = Path(os.environ.get("DJANGO_MEDIA_ROOT", BASE_DIR / "media"))
+
 UNFOLD = {
     "SITE_TITLE": "Belfiore - Gestão do negócio",
     "SITE_HEADER": "Belfiore - massas artesanais",
@@ -341,9 +348,11 @@ UNFOLD = {
     "STYLES": [
         lambda request: static("gestao/css/design-tokens.css"),
         lambda request: static("gestao/css/admin-theme.css"),
+        lambda request: static("gestao/css/listas-admin.css"),
     ],
     "SCRIPTS": [
         lambda request: static("gestao/js/admin-messages.js"),
+        lambda request: static("gestao/js/listas-admin.js"),
     ],
     "COLORS": {
         "primary": {

@@ -31,7 +31,7 @@
 
     {% for grupo in grupos %}
         <section class="estoque-card" id="estoque-{{ grupo.tipo }}" role="tabpanel" data-estoque-panel{% if not forloop.first %} hidden{% endif %}>
-            <div class="flex flex-col gap-4 mb-4 sm:flex-row empty:hidden lg:border lg:border-base-200 lg:dark:border-base-800 lg:-mb-8 lg:p-3 lg:pb-11 lg:rounded-t-default">
+            <div class="flex flex-col gap-4 mb-4 sm:flex-row empty:hidden lg:border lg:border-base-200 lg:dark:border-base-800 lg:p-3 lg:rounded-default">
                 <div class="bg-white border border-base-200 flex flex-row items-center px-3 rounded-default relative shadow-xs w-full focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-primary-600 lg:w-96 dark:bg-base-900 dark:border-base-700">
                     <button class="flex items-center focus:outline-hidden" type="button" tabindex="-1">
                         <span class="material-symbols-outlined md-18 text-base-400 dark:text-base-500">search</span>

@@ -1,7 +1,8 @@
-# Backup do banco (produção)
+# Backup do banco + mídia (produção)
 
 Rotina de backup **local no servidor** do banco SQLite
-(`/srv/belfiore-admin/shared/db.sqlite3`), via `systemd timer` diário, com cópias
+(`/srv/belfiore-admin/shared/db.sqlite3`) **e da mídia** (uploads de fotos em
+`/srv/belfiore-admin/shared/media`), via `systemd timer` diário, com cópias
 comprimidas e rotacionadas em `/srv/belfiore-admin/backups`.
 
 > ⚠️ Este backup é **local ao servidor** — protege contra corrupção/erro do banco e
@@ -10,8 +11,10 @@ comprimidas e rotacionadas em `/srv/belfiore-admin/backups`.
 
 ## Arquivos
 
-- `belfiore-backup.sh` — faz a cópia consistente (`sqlite3 .backup`), valida integridade,
-  comprime e rotaciona (mantém as 14 últimas por padrão).
+- `belfiore-backup.sh` — banco: cópia consistente (`sqlite3 .backup`), valida integridade e
+  comprime; mídia: empacota a pasta de uploads num `.tar.gz` verificado (pulado se vazia/
+  inexistente). Rotaciona cada um separadamente (mantém as 14 últimas por padrão) e, se
+  configurado, envia ambos offsite.
 - `belfiore-backup.service` — unit `oneshot` do systemd que executa o script.
 - `belfiore-backup.timer` — agenda diária (03:30, com `Persistent=true`).
 
@@ -50,10 +53,18 @@ systemctl list-timers belfiore-backup.timer
 # Parar a aplicação para evitar escrita concorrente durante a restauração
 sudo systemctl stop belfiore-admin
 
-# Descomprimir a cópia desejada e colocá-la no lugar do banco ativo
+# Banco: descomprimir a cópia desejada e colocá-la no lugar do banco ativo
 gunzip -c /srv/belfiore-admin/backups/db-AAAAMMDD-HHMMSS.sqlite3.gz \
   > /srv/belfiore-admin/shared/db.sqlite3
 sudo chown belfiore:belfiore /srv/belfiore-admin/shared/db.sqlite3
+
+# Mídia (se necessário): o .tar.gz guarda o caminho relativo "media/...". Extrair dentro de
+# shared/ recria /srv/belfiore-admin/shared/media. Para uma restauração limpa, remova a pasta
+# atual antes (cuidado: apaga as fotos atuais).
+sudo -u belfiore tar -xzf /srv/belfiore-admin/backups/media-AAAAMMDD-HHMMSS.tar.gz \
+  -C /srv/belfiore-admin/shared/
+# SELinux: reaplicar o contexto para o nginx continuar servindo /media/
+sudo restorecon -Rv /srv/belfiore-admin/shared/media
 
 sudo systemctl start belfiore-admin
 ```
@@ -61,6 +72,8 @@ sudo systemctl start belfiore-admin
 ## Ajustes
 
 - **Retenção**: definir `BELFIORE_BACKUP_RETENTION` em `/etc/belfiore-backup.env`.
+- **Pasta de mídia**: se a mídia não estiver no padrão `shared/media`, definir
+  `BELFIORE_MEDIA_PATH` em `/etc/belfiore-backup.env`.
 - **Horário**: editar `OnCalendar=` no `.timer` (e `daemon-reload`).
 - **SELinux** (ativo no servidor): se o serviço for bloqueado ao escrever em
   `/srv/belfiore-admin/backups`, investigar com `sudo ausearch -m AVC -ts recent` e, se

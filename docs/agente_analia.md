@@ -193,11 +193,14 @@ Ordem: **Fornecedor** → **Ingrediente/Consumível** (com **categoria**) → **
 - Custo total ÷ quanto rende = custo por unidade produzida.
 
 ### 7.4 Produtos
-- **Produto:** nome (único), descrição, modo de preparo, **ativo**.
-- Composição (inlines): **receitas**, **ingredientes**, **consumíveis**, **mão de obra** e
-  **adicionais percentuais** (tipo + %).
+- **Produto:** nome (único), descrição, modo de preparo, **ativo**. Pode ter **várias fotos**
+  (a **principal** aparece na vitrine de cartões da lista de produtos).
+- Composição (inlines): **fotos**, **receitas**, **ingredientes**, **consumíveis**, **mão de
+  obra** e **adicionais percentuais** (tipo + %).
 - Preço: custo dos itens + mão de obra = subtotal → + adicionais → + **margem de lucro (%)**
   = **preço sugerido**. Pode haver **preço de venda manual** que sobrepõe o sugerido.
+- Se algum insumo **nunca foi comprado**, o custo/preço não pode ser calculado e o sistema
+  mostra **"Preços incompletos"** (selo âmbar) em vez de um valor — falta lançar a compra dele.
 
 ### 7.5 Produção (gera estoque de receita/produto, consome insumos — FEFO)
 - **Produção de receita:** receita + quantidade (execuções) + data de produção + **validade**.
