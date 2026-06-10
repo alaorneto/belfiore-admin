@@ -266,7 +266,7 @@ class StatusVenda(models.TextChoices):
 class Fornecedor(ComFotoMixin, TimeStampedModel):
     identificador = models.CharField(max_length=50, unique=True)
     nome = models.CharField(max_length=150)
-    endereco = models.TextField(blank=True)
+    endereco = models.TextField("endereço", blank=True)
     telefone = models.CharField(max_length=30, blank=True)
     pessoa_contato = models.CharField(max_length=120, blank=True)
     foto = models.ImageField(
@@ -760,7 +760,7 @@ class Receita(ComFotoMixin, ValidatedSaveMixin, TimeStampedModel):
         help_text="Quanto esta receita produz de uma vez, na unidade ao lado. Ex.: 1000 g de massa, 12 un de pão.",
     )
     rendimento_unidade = models.CharField(max_length=10, choices=UnidadeMedida.choices)
-    modo_preparo = models.TextField(blank=True)
+    modo_preparo = models.TextField("modo de preparo", blank=True)
     foto = models.ImageField(
         "foto",
         upload_to=caminho_foto,
@@ -983,7 +983,7 @@ class ReceitaTrabalho(ValidatedSaveMixin, TimeStampedModel):
 
 class TipoAdicionalProduto(TimeStampedModel):
     nome = models.CharField(max_length=120, unique=True)
-    descricao = models.TextField(blank=True)
+    descricao = models.TextField("descrição", blank=True)
 
     class Meta:
         ordering = ["nome"]
@@ -1888,8 +1888,8 @@ class Cliente(ComFotoMixin, TimeStampedModel):
     email = models.EmailField(blank=True)
     telefone = models.CharField(max_length=30, blank=True)
     cpf = models.CharField(max_length=14, blank=True, unique=True, null=True)
-    endereco = models.TextField(blank=True)
-    observacoes = models.TextField(blank=True)
+    endereco = models.TextField("endereço", blank=True)
+    observacoes = models.TextField("observações", blank=True)
     foto = models.ImageField(
         "foto",
         upload_to=caminho_foto,
@@ -1927,7 +1927,7 @@ class Venda(TimeStampedModel):
     status = models.CharField(max_length=30, choices=StatusVenda.choices, default=StatusVenda.RECEBIDO)
     desconto_percentual = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
     forma_pagamento = models.CharField(max_length=30, choices=FormaPagamento.choices)
-    observacoes = models.TextField(blank=True)
+    observacoes = models.TextField("observações", blank=True)
     estoque_reservado = models.BooleanField(default=False, editable=False)
 
     class Meta:

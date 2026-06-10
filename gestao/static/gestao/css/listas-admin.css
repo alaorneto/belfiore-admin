@@ -92,6 +92,16 @@
     .estoque-painel .result-list > tbody > tr.data-row > td:first-child a:hover {
         color: var(--belf-link);
     }
+
+    /* Títulos das colunas numéricas (custo, total, preço, valor, quantidade,
+       rendimento, desconto, subtotal) alinhados à direita, sobre os valores —
+       sem o "vão" entre header à esquerda e número à direita. */
+    body.change-list #result_list thead
+        th:is([class*="column-custo"], [class*="column-total"], [class*="column-preco"],
+              [class*="column-valor"], [class*="column-rendimento"], [class*="column-subtotal"],
+              [class*="column-desconto"], [class*="column-quantidade"]) > div {
+        justify-content: flex-end;
+    }
 }
 
 /* ---------------------------------------------------------------------------

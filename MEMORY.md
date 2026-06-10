@@ -154,6 +154,13 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   No admin, `_custo_ou_pendente_html()` exibe badge amber "Sem preço de compra" no lugar do
   valor em cada linha inline; `ReceitaAdmin.custo_total_formatado` e
   `ProdutoAdmin._resumo_custo` fazem o mesmo nos totais ("Preços incompletos" no produto).
+  ⚠️ O badge é **por linha/grupo, não global**: no "Resumo de custos" do produto só as linhas
+  que dependem dos componentes ficam pendentes (`CHAVES_DEPENDENTES_DE_COMPONENTES`);
+  "Custo trabalho" tem custo/hora próprio (nunca pendente) e "Preço de venda" com
+  `preco_venda_manual` mostra o manual. O JS (`setResumoPendente`) espelha o critério.
+  Na changelist de receitas, `custo_ingredientes/custo_receitas` usam pendência **por grupo**
+  (não mostram valor parcial enganoso); na de ingredientes/consumíveis, `preco_atual_formatado`
+  mostra o selo em vez de "R$ 0,00/kg" quando nunca houve compra.
   O endpoint `unidade_automatica_view` retorna `"pendente": bool` no JSON; o JS
   (`receita-admin-live.js` / `produto-admin.js`) usa isso para substituir o custo pelo
   badge e bloquear o resumo de preços do produto enquanto houver linha pendente
@@ -337,6 +344,22 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (revisão visual com screenshots + badge de pendência por linha): (1) **Bug do
+  resumo**: o badge "Preços incompletos" aparecia em TODAS as linhas do Resumo de custos;
+  agora é por linha (`CHAVES_DEPENDENTES_DE_COMPONENTES` em `_resumo_custo` + espelho no JS)
+  — "Custo trabalho" segue calculado e "Preço de venda" com manual mostra o manual. Pendência
+  **por grupo** também nas changelists (`custo_ingredientes/custo_receitas` da receita;
+  `preco_atual_formatado` de ingrediente/consumível vira selo em vez de "R$ 0,00/kg").
+  (2) **Tabelas inline**: a variante **bloqueada** (3 colunas, `quantidade_com_unidade`/
+  `horas_formatada`) colapsava colunas (headers encavalados) com `table-layout: fixed` —
+  agora TODAS as colunas de AMBAS as variantes têm largura explícita (56/22/22 na bloqueada);
+  headers de colunas numéricas (custo/total/preço/valor/qtd...) alinhados à direita sobre os
+  valores, nos formulários e nas changelists. (3) Receita bloqueada mostra **"Rendimento:
+  450,00 g"** numa linha (get_fields troca os 2 campos crus por `rendimento_formatado`).
+  (4) `verbose_name` com acentos: `Receita.modo_preparo` (0009) e endereço/observações/
+  descrição de Fornecedor/Cliente/Venda/TipoAdicionalProduto (0010). Revisão feita **abrindo
+  as telas no navegador** (Playwright+Edge, `tmp_screens/captura.py`, gitignorado) com
+  análise dos screenshots. Suíte: **150 testes** (3 novos do resumo por linha).
 - **2026-06** (acabamento dos formulários de Receita/Produto): (1) **colunas dos inlines
   padronizadas** — todas as tabelas inline (ingredientes, consumíveis, receitas, mão de obra,
   adicionais) passaram a ter a **mesma estrutura de 5 colunas** [item, valor, unidade, custo,

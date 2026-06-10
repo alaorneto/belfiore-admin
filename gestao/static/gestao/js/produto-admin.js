@@ -154,27 +154,44 @@
         ) !== null;
     }
 
-    function setResumoPendente() {
+    function setResumoPendente(trabalho) {
+        // Só as linhas que dependem do custo dos componentes ficam "Preços incompletos".
+        // "Custo trabalho" tem custo/hora próprio (segue calculado) e "Preço de venda"
+        // com preço manual definido mostra o manual (vale por si). Espelha o critério
+        // do servidor (ProdutoAdmin._resumo_custo).
         const badge = '<span class="belf-badge belf-badge--amber">Preços incompletos</span>';
-        ["custo_componentes", "custo_trabalho", "subtotal_pre_adicionais",
-         "total_adicionais", "subtotal_pos_adicionais", "preco_sugerido", "preco_venda"].forEach((key) => {
+        ["custo_componentes", "subtotal_pre_adicionais", "total_adicionais",
+         "subtotal_pos_adicionais", "preco_sugerido"].forEach((key) => {
             const display = document.querySelector(`[data-produto-summary="${key}"]`);
             if (display) {
                 display.innerHTML = badge;
             }
         });
+
+        setResumo("custo_trabalho", trabalho);
+
+        const precoManualInput = document.getElementById("id_preco_venda_manual");
+        if (precoManualInput && precoManualInput.value) {
+            setResumo("preco_venda", utils.decimalBR(precoManualInput.value));
+        } else {
+            const display = document.querySelector('[data-produto-summary="preco_venda"]');
+            if (display) {
+                display.innerHTML = badge;
+            }
+        }
     }
 
     function recalcularResumo() {
+        const trabalho = somaLinhas("#trabalhos-group .field-custo_formatado");
+
         if (temLinhaPendente()) {
-            setResumoPendente();
+            setResumoPendente(trabalho);
             return;
         }
 
         const componentes = somaLinhas(
             "#receitas-group .field-custo_formatado, #ingredientes-group .field-custo_formatado, #consumiveis-group .field-custo_formatado"
         );
-        const trabalho = somaLinhas("#trabalhos-group .field-custo_formatado");
         const custoProducao = componentes + trabalho;
         let adicionais = 0;
 

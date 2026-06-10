@@ -2508,6 +2508,37 @@ class CustoPendenteTests(GestaoBaseTestCase):
         self.assertContains(response, "Preços incompletos")
         self.assertContains(response, "belf-badge--amber")
 
+    def test_resumo_custos_badge_so_nas_linhas_que_dependem_dos_componentes(self):
+        # Bug corrigido: o badge aparecia em TODAS as linhas do resumo. Mão de obra tem
+        # custo/hora próprio (não depende de compra) e deve seguir mostrando o valor.
+        produto = self.criar_produto()  # farinha sem compra → componentes pendentes
+        profissional = Profissional.objects.create(nome="Chef resumo", custo_hora=Decimal("50.00"))
+        ProdutoTrabalho.objects.create(produto=produto, profissional=profissional, horas=Decimal("2"))
+
+        response = self.client.get(reverse("admin:gestao_produto_change", args=[produto.pk]))
+        html = response.content.decode()
+
+        # Linhas dependentes dos componentes: badge.
+        self.assertIn('data-produto-summary="custo_componentes"><span class="belf-badge', html)
+        self.assertIn('data-produto-summary="preco_sugerido"><span class="belf-badge', html)
+        # Mão de obra: valor normal (R$ 100,00), nunca badge.
+        self.assertIn('data-produto-summary="custo_trabalho"><span class="money-cell', html)
+        self.assertNotIn('data-produto-summary="custo_trabalho"><span class="belf-badge', html)
+
+    def test_resumo_custos_preco_manual_aparece_mesmo_com_pendencia(self):
+        # Preço de venda manual vale por si: com pendência nos componentes, a linha
+        # "Preço de venda" mostra o manual (não o badge); "Preço sugerido" fica pendente.
+        produto = self.criar_produto()
+        produto.preco_venda_manual = Decimal("99.90")
+        produto.save()
+
+        response = self.client.get(reverse("admin:gestao_produto_change", args=[produto.pk]))
+        html = response.content.decode()
+
+        self.assertIn('data-produto-summary="preco_venda"><span class="money-cell', html)
+        self.assertContains(response, "99,90")
+        self.assertIn('data-produto-summary="preco_sugerido"><span class="belf-badge', html)
+
     # --- Recursão receita → produto (a receita usada num produto está incompleta) ---
 
     def _receita_parcialmente_pendente(self, nome="Recheio parcial"):

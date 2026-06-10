@@ -52,11 +52,14 @@ aside [class*="uppercase"] {
 
 /* ============================================================================
    Tabelas inline de Receita e Produto — colunas padronizadas.
-   Todas as tabelas (ingredientes, consumíveis, receitas, mão de obra, adicionais)
-   têm a MESMA estrutura de 5 colunas [item, valor, unidade, custo, excluir]. Com
-   table-layout fixo + larguras por coluna, o "Custo" começa e termina no mesmo
-   lugar em todas elas (antes a 1ª coluna variava com o conteúdo e desalinhava tudo).
-   Só no desktop (lg), onde o Unfold usa layout de tabela.
+   Há DUAS variantes de estrutura:
+   - Editável (5 colunas): [item, valor, unidade, custo, excluir] — identificada
+     pela presença de th.column-unidade_automatica.
+   - Bloqueada/somente leitura (3 colunas): [item, quantidade com unidade, custo]
+     — sem coluna "Unidade" nem "excluir".
+   Com table-layout fixo, TODAS as colunas precisam de largura explícita — as
+   tabelas têm linhas de legenda com colspan e, se sobrar coluna sem largura, o
+   navegador pode colapsá-la (headers encavalados). Só no desktop (lg).
    ============================================================================ */
 @media (min-width: 1024px) {
     :is(body.model-produto, body.model-receita).change-form table:has(thead th.column-custo_formatado),
@@ -65,7 +68,8 @@ aside [class*="uppercase"] {
         width: 100%;
     }
 
-    :is(body.model-produto, body.model-receita).change-form
+    /* ---- Variante editável (tem coluna "Unidade") — 36 + 22 + 12 + 22 + excluir ---- */
+    :is(body.model-produto, body.model-receita).change-form table:has(th.column-unidade_automatica)
         th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo) {
         width: 36%;
     }
@@ -79,8 +83,32 @@ aside [class*="uppercase"] {
         width: 12%;
     }
 
+    /* ---- Variante bloqueada (sem coluna "Unidade") — 56 + 22 + 22 ---- */
+    :is(body.model-produto, body.model-receita).change-form table:not(:has(th.column-unidade_automatica))
+        th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo) {
+        width: 56%;
+    }
+
+    :is(body.model-produto, body.model-receita).change-form
+        th:is(.column-quantidade_com_unidade, .column-horas_formatada) {
+        width: 22%;
+    }
+
+    /* ---- Comum às duas variantes ---- */
     :is(body.model-produto, body.model-receita).change-form
         th:is(.column-custo_formatado, .column-valor_formatado) {
         width: 22%;
+    }
+
+    /* O conteúdo de Custo/Valor/Total (e demais colunas readonly numéricas) é
+       alinhado à direita; o título da coluna acompanha, para não sobrar um "vão"
+       entre o header (esquerda) e os valores (direita). Vale em qualquer formulário
+       (compra, venda, produto, receita...). Colunas com INPUT (quantidade, preço
+       unitário editável) ficam de fora — o campo ocupa a largura toda. */
+    body.change-form th:is(
+        .column-custo_formatado, .column-valor_formatado, .column-total_formatado,
+        .column-total, .column-subtotal_formatado, .column-preco_unitario_formatado,
+        .column-quantidade_formatada, .column-quantidade_estoque) > span {
+        justify-content: flex-end;
     }
 }

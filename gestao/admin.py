@@ -987,6 +987,9 @@ class ItemPrecificavelAdmin(ModelAdmin):
 
     @admin.display(description="Preço médio (últimas 3 compras)")
     def preco_atual_formatado(self, obj):
+        if obj.tem_custo_pendente:
+            # Nunca houve compra: "R$ 0,00/kg" seria enganoso — mostra o selo.
+            return badge_html("Sem preço de compra", "amber")
         return preco_por_unidade_html(obj.preco_unitario_atual, obj.unidade)
 
     @admin.display(description="Última compra em", ordering="ultima_compra_em")
@@ -1135,10 +1138,17 @@ class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
         ]
         return custom_urls + urls
 
+    def get_fields(self, request, obj=None):
+        if receita_tem_uso_historico(obj):
+            # Receita bloqueada: o rendimento vira uma linha só e legível ("450 g"),
+            # em vez de dois campos readonly crus ("450,000" + "Gramas").
+            return ["nome", "rendimento_formatado", "modo_preparo"]
+        return super().get_fields(request, obj)
+
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = list(super().get_readonly_fields(request, obj))
         if receita_tem_uso_historico(obj):
-            for field in ["rendimento_quantidade", "rendimento_unidade"]:
+            for field in ["rendimento_formatado", "rendimento_quantidade", "rendimento_unidade"]:
                 if field not in readonly_fields:
                     readonly_fields.append(field)
         return readonly_fields
@@ -1215,11 +1225,15 @@ class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
 
     @admin.display(description="Custo ingredientes")
     def custo_ingredientes_formatado(self, obj):
-        return dinheiro_html(obj.custo_ingredientes)
+        # Pendência por grupo: um ingrediente sem preço deixaria o total parcial
+        # (enganoso) — mostra o selo em vez do valor incompleto.
+        pendente = any(ri.tem_custo_pendente for ri in obj.ingredientes.all())
+        return _custo_ou_pendente_html(obj.custo_ingredientes, pendente)
 
     @admin.display(description="Custo receitas")
     def custo_receitas_formatado(self, obj):
-        return dinheiro_html(obj.custo_receitas)
+        pendente = any(rr.tem_custo_pendente for rr in obj.receitas_base.all())
+        return _custo_ou_pendente_html(obj.custo_receitas, pendente)
 
     @admin.display(description="Custo trabalho")
     def custo_trabalho_formatado(self, obj):
@@ -1526,6 +1540,16 @@ class ProdutoAdmin(TextareaAlturaMixin, ModelAdmin):
     change_list_template = "admin/gestao/produto_change_list.html"
     textarea_rows = {"descricao": 3, "modo_preparo": 10}
 
+    # Linhas do "Resumo de custos" que dependem do custo dos componentes — só elas
+    # exibem "Preços incompletos" quando há item sem preço de compra (ver _resumo_custo).
+    CHAVES_DEPENDENTES_DE_COMPONENTES = {
+        "custo_componentes",
+        "subtotal_pre_adicionais",
+        "total_adicionais",
+        "subtotal_pos_adicionais",
+        "preco_sugerido",
+    }
+
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
         # No "Resumo de custos": preço com R$ e margem com % (e formatação pt-BR),
@@ -1639,8 +1663,15 @@ class ProdutoAdmin(TextareaAlturaMixin, ModelAdmin):
 
         Quando há componente sem preço de compra o cálculo é impossível — exibe
         badge de "Preços incompletos" em vez do valor (que seria incorretamente R$ 0,00).
+        O badge vale só para as linhas que de fato dependem dos componentes:
+        "Custo trabalho" tem custo/hora próprio (nunca fica pendente) e "Preço de venda"
+        com preço manual definido mostra o manual (vale por si).
         """
-        if obj and obj.tem_custo_pendente:
+        pendente = bool(obj and obj.tem_custo_pendente)
+        if pendente and (
+            chave in self.CHAVES_DEPENDENTES_DE_COMPONENTES
+            or (chave == "preco_venda" and obj.preco_venda_manual is None)
+        ):
             return format_html(
                 '<span data-produto-summary="{}">{}</span>',
                 chave,

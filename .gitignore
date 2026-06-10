@@ -16,3 +16,6 @@ db.sqlite3
 # Ancorado na raiz (/) para NÃO ignorar a pasta de docs ops/media/.
 /media/
 /staticfiles/
+
+# Screenshots temporários de revisão visual (gerados por tmp_screens/captura.py)
+/tmp_screens/
