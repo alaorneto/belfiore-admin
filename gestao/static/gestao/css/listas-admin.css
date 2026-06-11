@@ -185,6 +185,21 @@
     right: 0.5rem;
 }
 
+/* Selos do cartão (Kit, Inativo) — empilhados no canto superior direito da foto. */
+.belf-produto-card__tags {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--belf-space-1);
+}
+
+.belf-produto-card__tags:empty {
+    display: none;
+}
+
 .belf-produto-card__corpo {
     display: flex;
     flex: 1;

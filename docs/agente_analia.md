@@ -201,6 +201,10 @@ Ordem: **Fornecedor** → **Ingrediente/Consumível** (com **categoria**) → **
   = **preço sugerido**. Pode haver **preço de venda manual** que sobrepõe o sugerido.
 - Se algum insumo **nunca foi comprado**, o custo/preço não pode ser calculado e o sistema
   mostra **"Preços incompletos"** (selo âmbar) em vez de um valor — falta lançar a compra dele.
+- **Kits** (*Receitas → Kits*): conjunto de **2+ produtos** com **preço próprio**
+  (independente da soma). Custo = soma do custo completo dos componentes × quantidade
+  (pendência propaga). Kit **não tem estoque/produção próprios**: na venda, o estoque sai
+  de cada produto componente; kit não contém outro kit.
 
 ### 7.5 Produção (gera estoque de receita/produto, consome insumos — FEFO)
 - **Produção de receita:** receita + quantidade (execuções) + data de produção + **validade**.
@@ -263,7 +267,7 @@ Ordem: **Fornecedor** → **Ingrediente/Consumível** (com **categoria**) → **
 - **Base:** `https://belfioremassas.com.br/admin/` — login em `/admin/login/` (usuário/senha
   da memória secreta). Manter a sessão ativa; relogar se cair.
 - **Mapa do menu lateral:** Painel · Vendas (Vendas, Clientes) · Receitas (Receitas, Produtos,
-  Adicionais de custo) · **Relatórios** (Distribuição da receita) · Estoque (Painel de estoque,
+  Kits, Adicionais de custo) · **Relatórios** (Distribuição da receita) · Estoque (Painel de estoque,
   Produção de receitas, Produção de produtos, Perdas de estoque) · Compras (Compras,
   Fornecedores) · Cadastros básicos (Ingredientes, Consumíveis, Profissionais, Categorias de
   ingredientes/consumíveis) · Administração (Usuários, Grupos).

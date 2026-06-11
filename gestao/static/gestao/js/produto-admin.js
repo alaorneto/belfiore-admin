@@ -1,6 +1,6 @@
 (function () {
     const utils = window.GestaoAdmin;
-    const LINHA_SELECTORS = 'select[name$="-receita"], select[name$="-ingrediente"], select[name$="-consumivel"], select[name$="-profissional"]';
+    const LINHA_SELECTORS = 'select[name$="-receita"], select[name$="-ingrediente"], select[name$="-consumivel"], select[name$="-profissional"], select[name$="-produto_componente"]';
 
     // Este script só faz sentido no formulário de cadastro/edição de produto, onde existem
     // os grupos inline (#receitas-group, #ingredientes-group, ...) e o campo de margem.
@@ -64,6 +64,9 @@
     }
 
     function tipoDoSelect(select) {
+        if (select.name.endsWith("-produto_componente")) {
+            return "produto"; // linha de "Produtos do kit"
+        }
         if (select.name.endsWith("-receita")) {
             return "receita";
         }
@@ -150,7 +153,8 @@
         return document.querySelector(
             '#receitas-group .field-custo_formatado[data-produto-pendente="1"],' +
             '#ingredientes-group .field-custo_formatado[data-produto-pendente="1"],' +
-            '#consumiveis-group .field-custo_formatado[data-produto-pendente="1"]'
+            '#consumiveis-group .field-custo_formatado[data-produto-pendente="1"],' +
+            '#itens_kit-group .field-custo_formatado[data-produto-pendente="1"]'
         ) !== null;
     }
 
@@ -190,7 +194,8 @@
         }
 
         const componentes = somaLinhas(
-            "#receitas-group .field-custo_formatado, #ingredientes-group .field-custo_formatado, #consumiveis-group .field-custo_formatado"
+            "#receitas-group .field-custo_formatado, #ingredientes-group .field-custo_formatado, " +
+            "#consumiveis-group .field-custo_formatado, #itens_kit-group .field-custo_formatado"
         );
         const custoProducao = componentes + trabalho;
         let adicionais = 0;

@@ -97,6 +97,14 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
    (gerada no `save`), `legenda`, `principal` e `ordem`. `Produto.foto_principal` devolve a
    marcada como principal (senão a primeira, pela ordenação `-principal, ordem, id`) e
    alimenta a **vitrine de cartões** da lista de produtos.
+   **Kits**: um kit é um `Produto` com `eh_kit=True` (proxy `Kit`, menu "Kits"), composto
+   por **2+ produtos** (`ProdutoKitItem`: kit → produto componente + quantidade), com
+   **preço próprio** (`preco_venda_manual` ou margem). Custo do kit = Σ
+   `componente.subtotal_pos_adicionais × qtd` (entra em `custo_componentes`); pendência
+   propaga. **Sem estoque/produção próprios**: bloqueado em `ProducaoProduto`, fora do
+   painel de estoque; na venda, `reservar_estoque_produtos` expande o kit e debita os
+   lotes de cada componente (`VendaItem.itens_para_estoque()`); a fotografia de custo
+   agrega as categorias dos componentes × qtd e os adicionais por tipo. Kit não contém kit.
 4. **Produção**: `ProducaoReceita` e `ProducaoProduto` consomem lotes (**FEFO** — primeiro a
    vencer, primeiro a sair) e geram `LoteReceita`/`LoteProduto`.
 5. **Vendas** (`Venda` + `VendaItem`): ao ficarem prontas/entregues, **reservam** (debitam)
@@ -344,6 +352,21 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (KITS — conjuntos de produtos com preço próprio): novo conceito modelado
+  **dentro de `Produto`** (`eh_kit=True` + `ProdutoKitItem` + proxy `Kit` com tela própria
+  no menu "Receitas → Kits") — assim o kit é vendável como qualquer produto (FK de
+  `VendaItem` intacta, preço próprio = `preco_venda_manual`, vitrine/fotos/badges herdados).
+  Custo reaproveita a cadeia dos componentes (`subtotal_pos_adicionais × qtd` em
+  `custo_componentes`); pendência propaga. Venda: `reservar_estoque_produtos` expande o
+  kit via `VendaItem.itens_para_estoque()` e debita lotes dos componentes (estorno
+  inalterado — itera reservas); `_congelar_custo` agrega categorias dos componentes × qtd
+  e adicionais por tipo (relatório de distribuição redistribui receitas de kit pelos
+  componentes). Kit não entra em produção, não aparece no painel de estoque e não contém
+  outro kit; admin exige **2+ produtos** (`ProdutoKitItemFormSet`). JS de cálculo ao vivo
+  cobre as linhas do kit (endpoint `unidade/produto/<pk>` → custo + pendente). Vitrines
+  mostram selo azul "Kit" (ícone `redeem`). ⚠️ A migração `0005` foi ajustada para o
+  padrão replayável (PKs via modelo histórico) — `eh_kit` (0011) quebrava o replay.
+  Migração `0011`. Suíte: **168 testes** (18 novos em `KitTests`).
 - **2026-06** (revisão visual com screenshots + badge de pendência por linha): (1) **Bug do
   resumo**: o badge "Preços incompletos" aparecia em TODAS as linhas do Resumo de custos;
   agora é por linha (`CHAVES_DEPENDENTES_DE_COMPONENTES` em `_resumo_custo` + espelho no JS)

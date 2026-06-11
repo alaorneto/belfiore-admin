@@ -22,11 +22,16 @@
                             {% if card.thumb_url %}
                                 <img src="{{ card.thumb_url }}" alt="{{ card.obj.nome }}" loading="lazy">
                             {% else %}
-                                <span class="belf-produto-card__placeholder material-symbols-outlined">bakery_dining</span>
+                                <span class="belf-produto-card__placeholder material-symbols-outlined">{% if card.obj.eh_kit %}redeem{% else %}bakery_dining{% endif %}</span>
                             {% endif %}
-                            {% if not card.obj.ativo %}
-                                <span class="belf-produto-card__tag belf-badge belf-badge--neutral">Inativo</span>
-                            {% endif %}
+                            <span class="belf-produto-card__tags">
+                                {% if card.obj.eh_kit %}
+                                    <span class="belf-badge belf-badge--blue">Kit</span>
+                                {% endif %}
+                                {% if not card.obj.ativo %}
+                                    <span class="belf-badge belf-badge--neutral">Inativo</span>
+                                {% endif %}
+                            </span>
                         </div>
 
                         <div class="belf-produto-card__corpo">

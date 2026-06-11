@@ -12,14 +12,17 @@ def preencher_custos_historicos(apps, schema_editor):
     passam a poder ser editados livremente, e cada novo ``VendaItem`` já grava sua
     própria fotografia em ``VendaItem.save()`` (ver ``_congelar_custo``).
 
-    Usa os modelos reais (e não os históricos) porque o cálculo depende de
-    propriedades de custo que só existem nas classes concretas — mesmo critério da
-    migração ``0003_recalcular_preco_medio``.
+    O cálculo usa o modelo real (depende de propriedades que só existem na classe
+    concreta), mas a *listagem* dos itens usa o modelo histórico (``apps.get_model``)
+    para obter só os PKs — assim a migração não seleciona colunas criadas em migrações
+    posteriores (ex.: ``Produto.eh_kit``, da 0011) e continua replayável num banco
+    recém-criado. Mesmo critério da ``0003_recalcular_preco_medio``.
     """
     from gestao.models import VendaItem
 
-    for item in VendaItem.objects.select_related("produto").prefetch_related("produto__adicionais__tipo"):
-        item._congelar_custo()
+    HistVendaItem = apps.get_model("gestao", "VendaItem")
+    for pk in list(HistVendaItem.objects.values_list("pk", flat=True)):
+        VendaItem.objects.get(pk=pk)._congelar_custo()
 
 
 def remover_custos_historicos(apps, schema_editor):

@@ -111,13 +111,24 @@ def distribuicao_receita_por_componente(inicio, fim):
             quantidade_itens += 1
 
             if custo_receitas:
-                receitas_pr = list(item.produto.receitas.all())
-                custo_atual_receitas = sum((pr.custo for pr in receitas_pr), Decimal("0"))
+                # Pares (receita, peso em R$) usados para redistribuir o custo de
+                # receitas em Ingredientes/Trabalho. Para um produto comum, as receitas
+                # do próprio produto; para um KIT, as receitas de cada produto
+                # componente, ponderadas pela quantidade do componente no kit.
+                if item.produto.eh_kit:
+                    receitas_pesos = [
+                        (pr.receita, pr.custo * kp.quantidade)
+                        for kp in item.produto.itens_kit.all()
+                        for pr in kp.produto_componente.receitas.all()
+                    ]
+                else:
+                    receitas_pesos = [(pr.receita, pr.custo) for pr in item.produto.receitas.all()]
+                custo_atual_receitas = sum((peso for _, peso in receitas_pesos), Decimal("0"))
                 if custo_atual_receitas:
-                    for pr in receitas_pr:
-                        if pr.custo:
-                            peso = pr.custo / custo_atual_receitas
-                            f_ing, f_trab = _fracoes_custo_receita(pr.receita)
+                    for receita, peso_valor in receitas_pesos:
+                        if peso_valor:
+                            peso = peso_valor / custo_atual_receitas
+                            f_ing, f_trab = _fracoes_custo_receita(receita)
                             total_ingredientes += custo_receitas * peso * f_ing
                             total_trabalho += custo_receitas * peso * f_trab
                 else:

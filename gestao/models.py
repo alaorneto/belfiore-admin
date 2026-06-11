@@ -1030,6 +1030,13 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
         help_text="Opcional. Use quando quiser vender por um preço diferente do sugerido.",
     )
     ativo = models.BooleanField(default=True)
+    eh_kit = models.BooleanField(
+        "é um kit",
+        default=False,
+        editable=False,
+        help_text="Kit é um conjunto de produtos vendido junto, com preço próprio. "
+        "Não tem estoque nem produção próprios: na venda, o estoque sai de cada produto que o compõe.",
+    )
 
     class Meta:
         ordering = ["nome"]
@@ -1038,21 +1045,31 @@ class Produto(ValidatedSaveMixin, TimeStampedModel):
 
     @property
     def custo_componentes(self):
+        """Custo dos itens que compõem o produto.
+
+        Para um produto comum: receitas + ingredientes + consumíveis. Para um **kit**,
+        soma também os produtos componentes (``itens_kit``) — cada um pelo seu custo
+        de produção completo (``subtotal_pos_adicionais``) × quantidade, reaproveitando
+        toda a cadeia de custo já calculada no produto componente.
+        """
         custos = [
             self.receitas,
             self.ingredientes,
             self.consumiveis,
+            self.itens_kit,
         ]
         return sum((item.custo for grupo in custos for item in grupo.all()), Decimal("0"))
 
     @property
     def tem_custo_pendente(self):
-        """True se algum componente (receita, ingrediente ou consumível) ainda não tem preço de compra."""
+        """True se algum componente (receita, ingrediente, consumível ou produto do kit) ainda não tem preço de compra."""
         if any(pr.receita.tem_custo_pendente for pr in self.receitas.all()):
             return True
         if any(pi.ingrediente.tem_custo_pendente for pi in self.ingredientes.all()):
             return True
         if any(pc.consumivel.tem_custo_pendente for pc in self.consumiveis.all()):
+            return True
+        if any(kp.tem_custo_pendente for kp in self.itens_kit.all()):
             return True
         return False
 
@@ -1298,6 +1315,81 @@ class ProdutoAdicionalPercentual(ValidatedSaveMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.tipo} - {self.percentual}%"
+
+
+class ProdutoKitItem(ValidatedSaveMixin, TimeStampedModel):
+    """Produto que compõe um kit, com a quantidade que entra no kit.
+
+    Um kit é um :class:`Produto` com ``eh_kit=True``: vendável como qualquer produto
+    (com preço próprio via ``preco_venda_manual`` ou margem), mas **sem estoque nem
+    produção próprios** — na venda, o estoque sai dos lotes de cada produto
+    componente (ver ``Venda.reservar_estoque_produtos``). O custo do componente
+    reaproveita a cadeia de custo do produto (``subtotal_pos_adicionais`` = itens +
+    mão de obra + adicionais) multiplicada pela quantidade.
+    """
+
+    produto = models.ForeignKey(
+        Produto,
+        on_delete=models.CASCADE,
+        related_name="itens_kit",
+        verbose_name="kit",
+    )
+    produto_componente = models.ForeignKey(
+        Produto,
+        on_delete=models.PROTECT,
+        related_name="usos_em_kits",
+        verbose_name="produto",
+        help_text="Produto que entra no kit.",
+    )
+    quantidade = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("1"),
+        help_text="Quantas unidades deste produto entram no kit.",
+    )
+
+    class Meta:
+        verbose_name = "produto do kit"
+        verbose_name_plural = "produtos do kit"
+
+    def clean(self):
+        super().clean()
+        validar_positivo(self.quantidade, "quantidade", "A quantidade deve ser maior que zero.")
+        if self.produto_componente_id:
+            if self.produto_id and self.produto_componente_id == self.produto_id:
+                raise ValidationError({"produto_componente": "O kit não pode conter a si mesmo."})
+            if self.produto_componente.eh_kit:
+                raise ValidationError(
+                    {
+                        "produto_componente": "Um kit não pode conter outro kit — escolha os "
+                        "produtos diretamente para montar este kit."
+                    }
+                )
+
+    @property
+    def custo(self):
+        """Custo do componente no kit: custo de produção completo × quantidade."""
+        return self.produto_componente.subtotal_pos_adicionais * self.quantidade
+
+    @property
+    def tem_custo_pendente(self):
+        return self.produto_componente.tem_custo_pendente
+
+    def __str__(self):
+        return f"{self.produto_componente} em {self.produto}"
+
+
+class Kit(Produto):
+    """Atalho de administração: um kit é um ``Produto`` com ``eh_kit=True``.
+
+    O proxy dá ao kit uma tela própria no admin (menu "Kits"), com o formulário
+    focado na composição por produtos — sem duplicar nada do modelo.
+    """
+
+    class Meta:
+        proxy = True
+        verbose_name = "kit"
+        verbose_name_plural = "kits"
 
 
 class LoteEstoqueModel(TimeStampedModel):
@@ -1672,6 +1764,13 @@ class ProducaoProduto(TimeStampedModel):
             "data_validade",
             "A validade não pode ser anterior à data de produção.",
         )
+        if self.produto_id and self.produto.eh_kit:
+            raise ValidationError(
+                {
+                    "produto": "Kit não entra em produção — ele é montado na hora da venda, "
+                    "e o estoque sai de cada produto que o compõe. Produza os produtos do kit."
+                }
+            )
         if self.pk:
             original = ProducaoProduto.objects.get(pk=self.pk)
             if original.estoque_processado and (
@@ -1985,18 +2084,23 @@ class Venda(TimeStampedModel):
             raise ValidationError("A venda precisa ter produtos antes de reservar estoque.")
 
         for item in self.itens.select_related("produto").all():
-            lotes = debitar_lotes(
-                item.produto.lotes,
-                item.quantidade,
-                self.data_entrega or self.data,
-                f"Estoque insuficiente do produto: {item.produto}.",
-            )
-            for lote, quantidade_reservada in lotes:
-                ReservaVendaProduto.objects.create(
-                    venda_item=item,
-                    lote=lote,
-                    quantidade=quantidade_reservada,
+            # Para um produto comum debita os lotes do próprio produto; para um KIT,
+            # debita os lotes de cada produto componente (quantidade do componente ×
+            # quantidade vendida). As reservas guardam lote+quantidade, então o
+            # estorno funciona igual para os dois casos.
+            for produto, quantidade in item.itens_para_estoque():
+                lotes = debitar_lotes(
+                    produto.lotes,
+                    quantidade,
+                    self.data_entrega or self.data,
+                    f"Estoque insuficiente do produto: {produto}.",
                 )
+                for lote, quantidade_reservada in lotes:
+                    ReservaVendaProduto.objects.create(
+                        venda_item=item,
+                        lote=lote,
+                        quantidade=quantidade_reservada,
+                    )
 
         self.estoque_reservado = True
         Venda.objects.filter(pk=self.pk).update(estoque_reservado=True)
@@ -2055,6 +2159,19 @@ class VendaItem(TimeStampedModel):
             if self.produto_id:
                 self._congelar_custo()
 
+    def itens_para_estoque(self):
+        """``[(produto, quantidade_total)]`` a debitar do estoque por unidade vendida.
+
+        Produto comum: o próprio produto. Kit: cada produto componente, na quantidade
+        do componente × quantidade vendida (kit não tem lotes próprios).
+        """
+        if self.produto.eh_kit:
+            return [
+                (kp.produto_componente, quantizar_quantidade(kp.quantidade * self.quantidade))
+                for kp in self.produto.itens_kit.select_related("produto_componente").all()
+            ]
+        return [(self.produto, self.quantidade)]
+
     def _congelar_custo(self):
         """Registra (ou atualiza) a fotografia da composição de custo do produto.
 
@@ -2063,32 +2180,65 @@ class VendaItem(TimeStampedModel):
         sem essa fotografia o "custo histórico" de uma venda antiga mudaria junto com o
         produto atual — o que tornaria relatórios financeiros incorretos. Ver
         ``VendaItemCusto``/``VendaItemAdicionalCusto``.
+
+        Para um **kit**, a fotografia agrega as mesmas categorias dos produtos
+        componentes (receitas, ingredientes, consumíveis, trabalho × quantidade) mais
+        a composição própria do kit (mão de obra e adicionais); os adicionais dos
+        componentes são somados por tipo. A diferença entre o preço próprio do kit e
+        o custo agregado vira lucro residual — como já acontece com preço manual.
         """
         produto = self.produto
+
+        def categorias(p):
+            return (
+                sum((item.custo for item in p.receitas.all()), Decimal("0")),
+                sum((item.custo for item in p.ingredientes.all()), Decimal("0")),
+                sum((item.custo for item in p.consumiveis.all()), Decimal("0")),
+                p.custo_trabalho,
+            )
+
+        receitas, ingredientes, consumiveis, trabalho = categorias(produto)
+        adicionais = {}
+        for adicional in produto.adicionais.select_related("tipo").all():
+            adicionais[adicional.tipo_id] = {
+                "tipo": adicional.tipo,
+                "percentual": adicional.percentual,
+                "valor": adicional.valor,
+            }
+
+        if produto.eh_kit:
+            for kp in produto.itens_kit.select_related("produto_componente").all():
+                componente, fator = kp.produto_componente, kp.quantidade
+                c_rec, c_ing, c_cons, c_trab = categorias(componente)
+                receitas += fator * c_rec
+                ingredientes += fator * c_ing
+                consumiveis += fator * c_cons
+                trabalho += fator * c_trab
+                for adicional in componente.adicionais.select_related("tipo").all():
+                    dados = adicionais.setdefault(
+                        adicional.tipo_id,
+                        {"tipo": adicional.tipo, "percentual": adicional.percentual, "valor": Decimal("0")},
+                    )
+                    dados["valor"] += fator * adicional.valor
+
         custo, _ = VendaItemCusto.objects.update_or_create(
             venda_item=self,
             defaults={
-                "custo_receitas_unitario": quantizar_dinheiro(
-                    sum((item.custo for item in produto.receitas.all()), Decimal("0"))
-                ),
-                "custo_ingredientes_unitario": quantizar_dinheiro(
-                    sum((item.custo for item in produto.ingredientes.all()), Decimal("0"))
-                ),
-                "custo_consumiveis_unitario": quantizar_dinheiro(
-                    sum((item.custo for item in produto.consumiveis.all()), Decimal("0"))
-                ),
-                "custo_trabalho_unitario": quantizar_dinheiro(produto.custo_trabalho),
+                "custo_receitas_unitario": quantizar_dinheiro(receitas),
+                "custo_ingredientes_unitario": quantizar_dinheiro(ingredientes),
+                "custo_consumiveis_unitario": quantizar_dinheiro(consumiveis),
+                "custo_trabalho_unitario": quantizar_dinheiro(trabalho),
                 "margem_lucro_percentual": produto.margem_lucro_percentual or Decimal("0"),
             },
         )
-        custo.adicionais.exclude(tipo__in=[item.tipo_id for item in produto.adicionais.all()]).delete()
-        for adicional in produto.adicionais.select_related("tipo").all():
+        custo.adicionais.exclude(tipo__in=list(adicionais)).delete()
+        for dados in adicionais.values():
             VendaItemAdicionalCusto.objects.update_or_create(
                 custo=custo,
-                tipo=adicional.tipo,
+                tipo=dados["tipo"],
                 defaults={
-                    "percentual": adicional.percentual,
-                    "valor_unitario": quantizar_dinheiro(adicional.valor),
+                    "percentual": dados["percentual"],
+                    "valor_unitario": quantizar_dinheiro(dados["valor"]),
                 },
             )
 

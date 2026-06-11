@@ -248,6 +248,11 @@ UNFOLD = {
                         "link": reverse_lazy("admin:gestao_produto_changelist"),
                     },
                     {
+                        "title": "Kits",
+                        "icon": "redeem",
+                        "link": reverse_lazy("admin:gestao_kit_changelist"),
+                    },
+                    {
                         "title": "Adicionais de custo",
                         "icon": "percent",
                         "link": reverse_lazy("admin:gestao_tipoadicionalproduto_changelist"),

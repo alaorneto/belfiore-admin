@@ -62,40 +62,40 @@ aside [class*="uppercase"] {
    navegador pode colapsá-la (headers encavalados). Só no desktop (lg).
    ============================================================================ */
 @media (min-width: 1024px) {
-    :is(body.model-produto, body.model-receita).change-form table:has(thead th.column-custo_formatado),
-    :is(body.model-produto, body.model-receita).change-form table:has(thead th.column-valor_formatado) {
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form table:has(thead th.column-custo_formatado),
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form table:has(thead th.column-valor_formatado) {
         table-layout: fixed;
         width: 100%;
     }
 
     /* ---- Variante editável (tem coluna "Unidade") — 36 + 22 + 12 + 22 + excluir ---- */
-    :is(body.model-produto, body.model-receita).change-form table:has(th.column-unidade_automatica)
-        th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo) {
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form table:has(th.column-unidade_automatica)
+        th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo, .column-produto_componente) {
         width: 36%;
     }
 
-    :is(body.model-produto, body.model-receita).change-form
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form
         th:is(.column-quantidade, .column-horas, .column-percentual) {
         width: 22%;
     }
 
-    :is(body.model-produto, body.model-receita).change-form th.column-unidade_automatica {
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form th.column-unidade_automatica {
         width: 12%;
     }
 
     /* ---- Variante bloqueada (sem coluna "Unidade") — 56 + 22 + 22 ---- */
-    :is(body.model-produto, body.model-receita).change-form table:not(:has(th.column-unidade_automatica))
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form table:not(:has(th.column-unidade_automatica))
         th:is(.column-receita, .column-receita_base, .column-ingrediente, .column-consumivel, .column-profissional, .column-tipo) {
         width: 56%;
     }
 
-    :is(body.model-produto, body.model-receita).change-form
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form
         th:is(.column-quantidade_com_unidade, .column-horas_formatada) {
         width: 22%;
     }
 
     /* ---- Comum às duas variantes ---- */
-    :is(body.model-produto, body.model-receita).change-form
+    :is(body.model-produto, body.model-receita, body.model-kit).change-form
         th:is(.column-custo_formatado, .column-valor_formatado) {
         width: 22%;
     }

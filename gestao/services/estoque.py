@@ -43,6 +43,9 @@ TIPOS_ESTOQUE = {
         "tipo_label": "Produto",
         "unidade": lambda item: "un",
         "admin_url": "admin:gestao_produto_change",
+        # Kits não têm estoque próprio (na venda o estoque sai dos componentes);
+        # listá-los aqui só geraria linhas eternas de "0,00 un".
+        "filtro": {"eh_kit": False},
     },
 }
 
@@ -83,7 +86,8 @@ def linha_estoque(tipo, item, quantidade):
 def linhas_estoque():
     linhas = []
     for tipo, config in TIPOS_ESTOQUE.items():
-        for item in config["modelo"].objects.all().order_by("nome"):
+        itens = config["modelo"].objects.filter(**config.get("filtro", {})).order_by("nome")
+        for item in itens:
             linhas.append(linha_estoque(tipo, item, total_lotes(item)))
     return linhas
 

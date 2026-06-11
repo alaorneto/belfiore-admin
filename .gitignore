@@ -19,3 +19,4 @@ db.sqlite3
 
 # Screenshots temporários de revisão visual (gerados por tmp_screens/captura.py)
 /tmp_screens/
+/tmp_screens_saida/

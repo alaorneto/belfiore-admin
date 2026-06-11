@@ -49,7 +49,7 @@ para operar e para **explicar/responder dúvidas** sobre o sistema.
   - **Painel** — visão geral (compras/receita/lucro do mês, operação, estoque baixo, próximos
     vencimentos).
   - **Vendas** — *Vendas*, *Clientes*.
-  - **Receitas** — *Receitas*, *Produtos*, *Adicionais de custo*.
+  - **Receitas** — *Receitas*, *Produtos*, *Kits*, *Adicionais de custo*.
   - **Relatórios** — *Distribuição da receita* (por mês: para onde foi cada real recebido —
     componentes de custo, adicionais e lucro residual).
   - **Estoque** — *Painel de estoque*, *Produção de receitas*, *Produção de produtos*,
@@ -273,6 +273,20 @@ fracionada, farinha a granel):
 - Produto **pode ser editado livremente** mesmo já produzido/vendido — não há bloqueio nem
   "criar nova versão" aqui (cada venda já guarda sua própria fotografia de custo, então
   editar o produto depois não distorce vendas/relatórios passados).
+
+### 6.3b Kits (conjuntos de produtos com preço próprio)
+
+- *Receitas → Kits → + Adicionar*: `nome`, `descrição`, `ativo`. Na lista **"Produtos do
+  kit"**, escolher **2 ou mais produtos** e a quantidade de cada um (o sistema exige no
+  mínimo 2). Pode ter fotos, mão de obra (montagem) e adicionais próprios.
+- **Preço próprio**: em "Resumo de custos", definir o `preço de venda manual` do kit
+  (independente da soma dos produtos) — ou usar a margem sobre o custo somado.
+- O custo do kit é a **soma do custo completo de cada produto componente × quantidade**;
+  se algum componente estiver com preço pendente, o kit mostra "Preços incompletos".
+- **Kit não tem estoque nem produção próprios**: ao vender (kit aparece na venda como
+  qualquer produto), o estoque sai **de cada produto componente** (FEFO); se faltar
+  estoque de um componente, o sistema recusa citando o produto que falta. Kit não pode
+  conter outro kit.
 
 ### 6.4 Produção de receita
 - *Estoque → Produção de receitas → + Adicionar*: **Receita**, **Quantidade** (nº de execuções/
