@@ -195,7 +195,7 @@ class ProdutoAdmin(TextareaAlturaMixin, ModelAdmin):
 
     class Media:
         css = {"all": ("gestao/css/produto-admin.css",)}
-        js = ("gestao/js/admin-live-utils.js", "gestao/js/produto-admin.js")
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/linhas-live.js", "gestao/js/produto-admin.js")
 
     def get_queryset(self, request):
         # As fotos alimentam a grade de cartões da lista; prefetch evita N+1.

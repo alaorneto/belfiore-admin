@@ -47,7 +47,7 @@
     }
 
     function setCusto(row, value, pendente) {
-        const cell = row && row.querySelector(".field-custo_formatado, .field-valor_formatado");
+        const cell = row && row.querySelector(".field-custo_formatado");
         if (!cell) {
             return;
         }
@@ -82,52 +82,27 @@
         return null;
     }
 
-    function campoQuantidade(row, tipo) {
-        if (tipo === "profissional") {
-            return row && row.querySelector('input[name$="-horas"]');
-        }
-        return row && row.querySelector('input[name$="-quantidade"]');
-    }
-
-    function seletorPrincipal(row) {
-        return row && row.querySelector(LINHA_SELECTORS);
-    }
-
-    async function atualizarLinha(row) {
-        const select = seletorPrincipal(row);
-        const tipo = select ? tipoDoSelect(select) : null;
-        if (!row || !select || !tipo) {
-            return;
-        }
-
-        if (!select.value) {
+    // Ciclo das linhas (fetch de unidade/custo, eventos, monitor) vem do módulo comum
+    // linhas-live.js; aqui só dizemos como renderizar cada linha e o que recalcular depois.
+    const linhas = utils.linhasLive({
+        namespace: "produto",
+        selectors: LINHA_SELECTORS,
+        tipoDoSelect: tipoDoSelect,
+        aplicar: function (row, data) {
+            if (data) {
+                setCell(row, ".field-unidade_automatica", "unidade", data.unidade);
+                setCusto(row, data.custo, data.pendente);
+            } else {
+                setCell(row, ".field-unidade_automatica", "unidade", "-");
+                setCusto(row, "-", false);
+            }
+        },
+        limpar: function (row) {
             setCell(row, ".field-unidade_automatica", "unidade", "-");
             setCusto(row, "-");
-            recalcularResumo();
-            return;
-        }
-
-        const quantidade = campoQuantidade(row, tipo);
-        const params = new URLSearchParams();
-        if (quantidade && quantidade.value) {
-            params.set("quantidade", quantidade.value);
-        }
-        const url = `/admin/gestao/unidade/${tipo}/${select.value}/${params.toString() ? `?${params}` : ""}`;
-
-        try {
-            const response = await fetch(url, {headers: {"X-Requested-With": "XMLHttpRequest"}});
-            if (!response.ok) {
-                throw new Error("Não foi possível carregar a linha.");
-            }
-            const data = await response.json();
-            setCell(row, ".field-unidade_automatica", "unidade", data.unidade);
-            setCusto(row, data.custo, data.pendente);
-        } catch (error) {
-            setCell(row, ".field-unidade_automatica", "unidade", "-");
-            setCusto(row, "-", false);
-        }
-        recalcularResumo();
-    }
+        },
+        posAtualizar: recalcularResumo,
+    });
 
     function moneyValueFromCell(cell) {
         if (!cell) {
@@ -202,7 +177,7 @@
 
         document.querySelectorAll("#adicionais-group tr").forEach((row) => {
             const percentualInput = row.querySelector('input[name$="-percentual"]');
-            const valorCell = row.querySelector(".field-valor_formatado");
+            const valorCell = row.querySelector(".field-custo_formatado");
             if (!percentualInput || !valorCell) {
                 return;
             }
@@ -226,66 +201,21 @@
         setResumo("preco_venda", precoVenda);
     }
 
-    function bindLinhas() {
-        document.querySelectorAll(LINHA_SELECTORS).forEach((select) => {
-            if (select.dataset.produtoLinhaReady) {
-                return;
-            }
-            const row = select.closest("tr");
-            const quantidade = campoQuantidade(row, tipoDoSelect(select));
-            select.dataset.produtoLinhaReady = "1";
-            select.addEventListener("change", () => atualizarLinha(row));
-            if (quantidade && !quantidade.dataset.produtoLinhaReady) {
-                quantidade.dataset.produtoLinhaReady = "1";
-                quantidade.addEventListener("input", () => atualizarLinha(row));
-                quantidade.addEventListener("change", () => atualizarLinha(row));
-            }
-            if (select.value) {
-                atualizarLinha(row);
-            }
-        });
-    }
-
-    function bindEventosDelegados() {
-        if (document.body.dataset.produtoEventosDelegadosReady) {
+    // Campos que mexem no resumo sem serem linhas (adicionais %, margem, preço manual):
+    // o módulo comum cuida só das linhas, então o recálculo do resumo fica aqui.
+    function bindEventosResumo() {
+        if (document.body.dataset.produtoResumoEventosReady) {
             return;
         }
-        document.body.dataset.produtoEventosDelegadosReady = "1";
-
-        document.addEventListener("input", function (event) {
-            if (!event.target || !event.target.matches) {
-                return;
-            }
-            if (event.target.matches('input[name$="-quantidade"], input[name$="-horas"]')) {
-                atualizarLinha(event.target.closest("tr"));
-            }
-            if (event.target.matches('input[name$="-percentual"], #id_margem_lucro_percentual, #id_preco_venda_manual')) {
-                recalcularResumo();
-            }
+        document.body.dataset.produtoResumoEventosReady = "1";
+        const naoLinha = 'input[name$="-percentual"], #id_margem_lucro_percentual, #id_preco_venda_manual';
+        ["input", "change"].forEach((evento) => {
+            document.addEventListener(evento, function (event) {
+                if (event.target && event.target.matches && event.target.matches(naoLinha)) {
+                    recalcularResumo();
+                }
+            });
         });
-
-        document.addEventListener("change", function (event) {
-            if (!event.target || !event.target.matches) {
-                return;
-            }
-            if (event.target.matches(`${LINHA_SELECTORS}, input[name$="-quantidade"], input[name$="-horas"]`)) {
-                atualizarLinha(event.target.closest("tr"));
-            }
-            if (event.target.matches('input[name$="-percentual"], #id_margem_lucro_percentual, #id_preco_venda_manual')) {
-                recalcularResumo();
-            }
-        });
-    }
-
-    function monitorarLinhas() {
-        if (document.body.dataset.produtoMonitorReady) {
-            return;
-        }
-        document.body.dataset.produtoMonitorReady = "1";
-        window.setInterval(() => {
-            bindLinhas();
-            recalcularResumo();
-        }, 500);
     }
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -293,15 +223,16 @@
             return;
         }
         moverResumoParaFinal();
-        bindEventosDelegados();
-        bindLinhas();
+        linhas.bindEventosDelegados();
+        bindEventosResumo();
+        linhas.bindLinhas();
         recalcularResumo();
-        monitorarLinhas();
+        linhas.monitorar();
 
         if (window.django && window.django.jQuery) {
             window.django.jQuery(document).on("formset:added select2:select change", function () {
                 moverResumoParaFinal();
-                bindLinhas();
+                linhas.bindLinhas();
                 recalcularResumo();
             });
         }

@@ -46,7 +46,7 @@ class ReceitaAdmin(ProtegidoPorHistoricoAdmin, TextareaAlturaMixin, ModelAdmin):
 
     class Media:
         css = {"all": ("gestao/css/receita-admin-live.css",)}
-        js = ("gestao/js/admin-live-utils.js", "gestao/js/receita-admin-live.js")
+        js = ("gestao/js/admin-live-utils.js", "gestao/js/linhas-live.js", "gestao/js/receita-admin-live.js")
 
     list_display = [
         "nome",
