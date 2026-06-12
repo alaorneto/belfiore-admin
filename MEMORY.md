@@ -45,8 +45,10 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   dividido em **pacote por responsabilidade/domínio**: `widgets.py` (R$/%, select2),
   `forms.py` (4 ModelForms), `views.py` (as 6 views customizadas — dashboard, painel de
   estoque, relatório, endpoints AJAX — importadas por `config/urls.py`), `common.py` (imports,
-  helpers de HTML/estoque, classes-base `ModelAdmin`/`TabularInline`/`StackedInline`, mixins de
-  imutabilidade) e os domínios `catalogo`/`compras`/`receitas`/`produtos`/`estoque`/`vendas`.
+  helpers de HTML/estoque, classes-base `ModelAdmin`/`TabularInline`/`StackedInline`, o mixin
+  declarativo de composição **`ComposicaoInline`** e o mixin de imutabilidade
+  **`ProtegidoPorHistoricoAdmin`**) e os domínios `catalogo`/`compras`/`receitas`/`produtos`/
+  `estoque`/`vendas`.
   `__init__.py` carrega na ordem widgets→common→forms→views→domínios (os domínios fazem o
   `@admin.register`) e reexporta tudo. ⚠️ Helpers com prefixo `_` (ex.: `_custo_ou_pendente_html`)
   **não** entram no `import *` — domínios que os usam importam explícito de `common`.
@@ -145,10 +147,15 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `converter_quantidade()` converte; itens só aceitam apresentações de dimensões
   compatíveis. A unidade base de um item é sempre a menor da sua dimensão.
 - **Imutabilidade por histórico**: registros que já alimentaram o histórico ficam
-  **congelados** para preservar saldo/custo. Procurar por `tem_uso_historico()` (Receita),
-  `compra_tem_uso_historico`, `venda_tem_uso_historico`, e os flags
-  `estoque_processado` / `estoque_reservado` / `processada`. No admin isso vira campos
-  readonly + exclusão bloqueada com aviso; para mudar, usa-se "criar nova versão" (cópia).
+  **congelados** para preservar saldo/custo. A regra é método de negócio nos modelos —
+  **`Receita`/`Compra`/`Venda.tem_uso_historico()`** — e os flags
+  `estoque_processado` / `estoque_reservado` / `processada`. No admin, o mixin
+  **`ProtegidoPorHistoricoAdmin`** (em `admin/common.py`) aplica isso de forma declarativa:
+  `esta_protegido(obj)` + `campos_protegidos` (→ readonly) + `campos_editaveis_apos_protecao`
+  + `mudanca_permitida(...)` (libera o save; ex.: ações de entregar/cancelar venda) +
+  `mensagem_bloqueio`. Os inlines usam `InlineBloqueiaSePaiUsado`/`*InlineBloqueada`. As
+  funções `receita_/compra_/venda_tem_uso_historico` em `common.py` são apenas shims que
+  toleram `obj=None`. Para mudar um registro protegido, usa-se "criar nova versão" (cópia).
   ⚠️ **`Produto` é exceção**: pode ser editado livremente mesmo após ser vendido/produzido
   (sem `tem_uso_historico()`/trava/cópia) — ver "Fotografia de custo da venda" abaixo.
 - **Decimais sempre quantizados**: `quantizar_quantidade` (3 casas) e `quantizar_dinheiro`
@@ -373,6 +380,16 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (refatoração técnica, Fase 4 do `docs/plano_melhorias_tecnicas.md`): sem
+  mudança de comportamento (169 testes, sem migrações). **2.1**: mixin **`ComposicaoInline`**
+  (`admin/common.py`) unifica os 9 inlines de composição (receita/produto/kit) — cada um
+  declara só `campo_item`/`campo_quantidade`/`campo_custo`/`unidade_fixa` ou
+  `atributo_unidade_item`/`com_pendencia`/`exige_quantidade`/rótulos, e o mixin gera
+  `fields`/`readonly`/`display_fields` + os displays de unidade/quantidade/custo. **2.3**:
+  a regra de imutabilidade virou método de negócio nos modelos (`Compra`/`Venda.
+  tem_uso_historico()`; `Receita` já tinha) e o mixin **`ProtegidoPorHistoricoAdmin`**
+  centraliza readonly/bloqueio de save nos 3 admins (ver "Regras de negócio →
+  Imutabilidade"). Pendentes: Fases 5–6.
 - **2026-06** (refatoração técnica, Fases 1–3 do `docs/plano_melhorias_tecnicas.md`): sem
   mudança de comportamento (169 testes, sem migrações novas). **Fase 1**: navegação/tema do
   Unfold extraídos de `settings.py` para `config/unfold.py` (helpers `item`/`grupo` +
