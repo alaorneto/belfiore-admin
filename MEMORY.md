@@ -82,6 +82,15 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `{% block result_list %}` para renderizar a grade de cartões da lista de produtos
   (dados prontos vêm de `ProdutoAdmin.changelist_view` → `produto_cards`).
 - `gestao/static/gestao/js/*.js` — cálculo "ao vivo" nos formulários (receita, produto, venda, perda).
+  O ciclo das linhas de composição (receita × produto) vive no módulo comum
+  **`linhas-live.js`** (`window.GestaoAdmin.linhasLive`, parametrizado por namespace/
+  seletores + callbacks `aplicar`/`limpar`/`posAtualizar`); `produto-admin.js` mantém só o
+  resumo de custos e `receita-admin-live.js` só o rendimento. Carregados na ordem
+  `admin-live-utils.js` → `linhas-live.js` → script da tela (no `Media` de cada admin).
+- `scripts/smoke_visual.py` — smoke visual versionado (Playwright/Edge): abre as telas-chave
+  do admin, confere a âncora de cada uma e tira screenshots; modo `--assert` para pré-release.
+  Credenciais/alvo por env (`BELFIORE_SMOKE_*`). **Não** faz parte da suíte (não há teste de
+  JS) — é a rede de segurança manual para regressões de UI/JS. Saída em `tmp_screens/` (gitignore).
 - `gestao/tests/` — suíte de testes (**169 testes**) em **pacote por domínio**: `base.py`
   (imports, `GestaoBaseTestCase`, fábricas como `comprar_ingrediente`/`criar_produto`/
   `ingrediente_sem_compra`/`profissional`) + módulos `test_*.py` (precificacao, estoque, vendas,
@@ -213,6 +222,13 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   corrigido com guarda `ehFormularioDeProduto()` (detecta `id_margem_lucro_percentual`).
   ⚠️ Ao mexer em qualquer `*-admin*.js` que escreva em colunas, garanta que ele **não**
   altere a changelist.
+- **Coluna de custo dos inlines é sempre `field-custo_formatado`**: desde o mixin
+  `ComposicaoInline` (Fase 4), **todos** os inlines de composição (inclusive adicionais, que
+  antes usava `valor_formatado`) geram a coluna de custo/valor com o método `custo_formatado`
+  → classe CSS `.field-custo_formatado`. Qualquer JS que leia esses valores (ex.: o cálculo
+  do total de adicionais em `produto-admin.js`) deve usar `.field-custo_formatado`. Já houve
+  uma regressão exatamente por isso (o JS somava `.field-valor_formatado`, que sumiu, e o
+  preço ao vivo zerava os adicionais) — pega só no smoke visual, não na suíte (sem teste de JS).
 - **Testes sensíveis a data**: usar datas **relativas a `timezone.localdate()`** (não datas
   fixas), pois validações exigem validade ≥ data da compra/produção.
 - Mudar `help_text`/`verbose_name` de um campo **gera migração** — evite alterações cosméticas
@@ -380,6 +396,15 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (refatoração técnica, Fase 5 do `docs/plano_melhorias_tecnicas.md`): **2.2**
+  o ciclo do JS de "linhas ao vivo" (duplicado ~70% entre `produto-admin.js` e
+  `receita-admin-live.js`) virou o módulo comum **`linhas-live.js`**
+  (`window.GestaoAdmin.linhasLive`, namespace/seletores + callbacks); cada tela mantém só o
+  que é seu (resumo de custos / rendimento). **5.3** `tmp_screens/captura.py` (gitignorado)
+  virou **`scripts/smoke_visual.py`** versionado (env vars + modo `--assert`). A unificação
+  expôs/corrigiu uma regressão da Fase 4 (adicionais zerando no preço ao vivo por causa da
+  classe `field-valor_formatado` → `field-custo_formatado`; ver "Armadilhas"). Validado no
+  navegador e pelo smoke; 169 testes, sem migrações. Pendente: Fase 6.
 - **2026-06** (refatoração técnica, Fase 4 do `docs/plano_melhorias_tecnicas.md`): sem
   mudança de comportamento (169 testes, sem migrações). **2.1**: mixin **`ComposicaoInline`**
   (`admin/common.py`) unifica os 9 inlines de composição (receita/produto/kit) — cada um
