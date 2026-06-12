@@ -21,25 +21,33 @@ def mes_referencia_do_parametro(valor, padrao):
             pass
     return primeiro_dia_mes(padrao)
 
-def relatorio_distribuicao_receita_view(request):
+def relatorio_view(request, slug):
+    """View genérica dos relatórios da seção "Relatórios" (registro em
+    ``services/relatorios.py``): resolve o slug, calcula o mês de referência
+    (``?mes=AAAA-MM``) e a navegação por mês, e renderiza o template do relatório.
+    """
+    relatorio_def = relatorio_por_slug(slug)
+    if relatorio_def is None:
+        raise Http404("Relatório inexistente.")
+
     hoje = timezone.localdate()
     referencia = mes_referencia_do_parametro(request.GET.get("mes"), hoje)
     inicio, fim = intervalo_mes(referencia)
-    relatorio = distribuicao_receita_por_componente(inicio, fim)
+    relatorio = relatorio_def["service"](inicio, fim)
 
     mes_seguinte = adicionar_meses(inicio, 1)
     context = {
         **admin.site.each_context(request),
-        "title": "Distribuição da receita",
+        "title": relatorio_def["titulo"],
         "relatorio": relatorio,
-        "tabela": distribuicao_receita_table(relatorio),
+        "tabela": relatorio_def["tabela"](relatorio),
         "periodo": formats.date_format(inicio, "F \\d\\e Y"),
         "mes_atual": inicio.strftime("%Y-%m"),
         "mes_anterior": adicionar_meses(inicio, -1).strftime("%Y-%m"),
         "mes_seguinte": mes_seguinte.strftime("%Y-%m"),
         "permite_avancar": mes_seguinte <= primeiro_dia_mes(hoje),
     }
-    return TemplateResponse(request, "admin/gestao/relatorio_distribuicao_receita.html", context)
+    return TemplateResponse(request, relatorio_def["template"], context)
 
 def painel_estoque_view(request):
     context = {

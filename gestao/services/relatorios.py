@@ -186,3 +186,31 @@ def distribuicao_receita_table(relatorio):
             for componente in relatorio["componentes"]
         ],
     }
+
+
+# Registro de relatórios: cada entrada descreve um relatório por completo (slug,
+# rótulo/ícone do menu, função-serviço que recebe (inicio, fim) e devolve o dicionário
+# do relatório, função que monta a tabela, e o template). A view genérica
+# ``relatorio_view`` (em admin/views.py) resolve o slug aqui e cuida da navegação por
+# mês; ``config/urls.py`` gera as rotas desta lista. Adicionar um relatório novo =
+# uma entrada aqui (+ 1 linha no menu de `config/unfold.py`, que não pode importar
+# este módulo por rodar antes do app registry).
+RELATORIOS = [
+    {
+        "slug": "distribuicao-receita",
+        "titulo": "Distribuição da receita",
+        "icone": "pie_chart",
+        "service": distribuicao_receita_por_componente,
+        "tabela": distribuicao_receita_table,
+        "template": "admin/gestao/relatorio_distribuicao_receita.html",
+    },
+]
+
+
+def nome_url_relatorio(slug):
+    """Nome da rota de um relatório a partir do slug (hífens viram underscore)."""
+    return f"gestao_relatorio_{slug.replace('-', '_')}"
+
+
+def relatorio_por_slug(slug):
+    return next((relatorio for relatorio in RELATORIOS if relatorio["slug"] == slug), None)

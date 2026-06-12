@@ -37,7 +37,13 @@ from unfold.widgets import UnfoldAdminSelect2Widget, UnfoldAdminTextInputWidget
 
 from gestao.services.dashboard import adicionar_meses, dashboard_context, intervalo_mes, primeiro_dia_mes
 from gestao.services.estoque import detalhe_estoque, grupos_estoque
-from gestao.services.relatorios import distribuicao_receita_por_componente, distribuicao_receita_table
+from gestao.services.relatorios import (
+    RELATORIOS,
+    distribuicao_receita_por_componente,
+    distribuicao_receita_table,
+    nome_url_relatorio,
+    relatorio_por_slug,
+)
 from gestao.utils.formatacao import (
     dinheiro_html,
     formatar_codigo_lote,

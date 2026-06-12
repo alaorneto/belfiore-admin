@@ -24,13 +24,26 @@ from gestao.admin import (
     detalhe_estoque_view,
     painel_estoque_view,
     perda_lote_info_view,
-    relatorio_distribuicao_receita_view,
+    relatorio_view,
     unidade_automatica_view,
 )
+from gestao.services.relatorios import RELATORIOS, nome_url_relatorio
+
+# Uma rota por relatório registrado (ver services/relatorios.py); o slug é passado
+# como kwarg para a view genérica.
+relatorio_urls = [
+    path(
+        f'admin/gestao/relatorios/{relatorio["slug"]}/',
+        admin.site.admin_view(relatorio_view),
+        {"slug": relatorio["slug"]},
+        name=nome_url_relatorio(relatorio["slug"]),
+    )
+    for relatorio in RELATORIOS
+]
 
 urlpatterns = [
     path('admin/', admin.site.admin_view(dashboard_view), name='gestao_dashboard'),
-    path('admin/gestao/relatorios/distribuicao-receita/', admin.site.admin_view(relatorio_distribuicao_receita_view), name='gestao_relatorio_distribuicao_receita'),
+    *relatorio_urls,
     path('admin/gestao/estoque/', admin.site.admin_view(painel_estoque_view), name='gestao_estoque_painel'),
     path('admin/gestao/estoque/<str:tipo>/<int:pk>/', admin.site.admin_view(detalhe_estoque_view), name='gestao_estoque_detalhe'),
     path('admin/gestao/unidade/<str:tipo>/<int:pk>/', admin.site.admin_view(unidade_automatica_view), name='gestao_unidade_automatica'),
