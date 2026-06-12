@@ -379,7 +379,7 @@ class AdminEndpointTests(GestaoBaseTestCase):
 
         self.assertEqual(len(contexto["cards"]), 4)
         self.assertIn("serie_mensal", contexto)
-        self.assertIn("alertas_estoque", contexto)
+        self.assertIn("itens_em_falta", contexto)
 
     def test_dashboard_ignora_vendas_canceladas_em_receita_e_produtos_mais_vendidos(self):
         produto = Produto.objects.create(nome="Produto dashboard", preco_venda_manual=Decimal("10.00"))

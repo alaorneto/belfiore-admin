@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
 {{ block.super }}
-<link rel="stylesheet" href="{% static 'gestao/css/dashboard-admin.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'gestao/css/dashboard-admin.css' %}?v=6">
 {% endblock %}
 
 {% block content %}
@@ -69,8 +69,8 @@
             {% component "unfold/components/table.html" with table=dashboard.produtos_mais_vendidos_table card_included=1 striped=1 %}{% endcomponent %}
         {% endcomponent %}
 
-        {% component "unfold/components/card.html" with title="Menores saldos de estoque" %}
-            {% component "unfold/components/table.html" with table=dashboard.alertas_estoque_table card_included=1 striped=1 %}{% endcomponent %}
+        {% component "unfold/components/card.html" with title="Itens faltando no estoque" icon="production_quantity_limits" icon_class="text-red-600 dark:text-red-500" %}
+            {% component "unfold/components/table.html" with table=dashboard.itens_em_falta_table card_included=1 striped=1 %}{% endcomponent %}
         {% endcomponent %}
     </div>
 

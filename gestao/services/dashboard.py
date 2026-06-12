@@ -14,13 +14,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 import json
 
+from django.db.models import Q, Sum
 from django.urls import reverse
 from django.utils import formats, timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
-from gestao.models import Compra, Produto, ProducaoProduto, ProducaoReceita, StatusVenda, Venda
-from gestao.services.estoque import linhas_estoque
+from gestao.models import Compra, Consumivel, Ingrediente, Produto, ProducaoProduto, ProducaoReceita, StatusVenda, Venda
 from gestao.utils.formatacao import (
     badge_html,
     dinheiro_html,
@@ -197,32 +197,87 @@ def produtos_mais_vendidos_table(linhas):
     }
 
 
-def alertas_estoque(limite=5):
-    linhas = sorted(linhas_estoque(), key=lambda linha: (linha["quantidade"], linha["nome"]))[:limite]
-    return [
-        {
-            "nome": linha["nome"],
-            "tipo": linha["tipo_label"],
-            "quantidade": linha["quantidade_html"],
-            "url": linha["detalhe_url"],
-        }
-        for linha in linhas
+def cor_nivel_estoque(fracao):
+    """Cor da barra de nível conforme o saldo em relação ao mínimo (HSL).
+
+    ``fracao`` = saldo ÷ mínimo, em [0, 1): quanto menor (mais vazio), mais vermelho;
+    perto de 1 (quase no mínimo) fica amarelo. Vai do vermelho (0°) ao amarelo (~50°).
+    """
+    fracao = max(0.0, min(1.0, float(fracao)))
+    matiz = int(round(fracao * 50))
+    return f"hsl({matiz}, 85%, 45%)"
+
+
+def nivel_estoque_html(fracao):
+    """Barra proporcional (largura = % do mínimo) colorida pela severidade da falta."""
+    percentual_minimo = max(0, min(100, int(round(float(fracao) * 100))))
+    return format_html(
+        '<span class="belf-nivel" title="{}% do mínimo">'
+        '<span class="belf-nivel__trilha">'
+        '<span class="belf-nivel__barra" style="width:{}%;background-color:{}"></span>'
+        "</span>"
+        '<span class="belf-nivel__valor">{}%</span>'
+        "</span>",
+        percentual_minimo,
+        percentual_minimo,
+        cor_nivel_estoque(fracao),
+        percentual_minimo,
+    )
+
+
+def itens_em_falta(limite=10):
+    """Ingredientes/consumíveis cujo saldo está **abaixo do estoque mínimo**.
+
+    A urgência é **proporcional** (saldo ÷ mínimo), não absoluta: um item de mínimo
+    1000 g com 50 g em estoque (5%) é mais crítico que um de mínimo 10 un com 5 un
+    (50%), mesmo tendo mais unidades. A lista vem ordenada do mais crítico (menor
+    fração) ao menos. Itens com mínimo 0 (não acompanhados) ficam de fora.
+    """
+    especificacoes = [
+        (Ingrediente, "Ingrediente", "admin:gestao_ingrediente_change"),
+        (Consumivel, "Consumível", "admin:gestao_consumivel_change"),
     ]
+    linhas = []
+    for modelo, tipo_label, url_name in especificacoes:
+        itens = modelo.objects.filter(estoque_minimo__gt=0).annotate(
+            saldo=Sum(
+                "lotes__quantidade_disponivel",
+                filter=Q(lotes__quantidade_disponivel__gt=0),
+            )
+        )
+        for item in itens:
+            saldo = item.saldo or Decimal("0")
+            if saldo >= item.estoque_minimo:
+                continue
+            fracao = saldo / item.estoque_minimo
+            linhas.append({
+                "nome": item.nome,
+                "tipo": tipo_label,
+                "saldo": saldo,
+                "minimo": item.estoque_minimo,
+                "fracao": fracao,
+                "saldo_html": quantidade_html(saldo, item.unidade),
+                "minimo_html": quantidade_html(item.estoque_minimo, item.unidade),
+                "url": reverse(url_name, args=[item.pk]),
+            })
+    linhas.sort(key=lambda linha: (linha["fracao"], linha["nome"]))
+    return linhas[:limite]
 
 
-def alertas_estoque_table(linhas):
+def itens_em_falta_table(linhas):
     rows = [
         [
             format_html('<a class="text-important" href="{}">{}</a>', linha["url"], linha["nome"]),
-            linha["tipo"],
-            linha["quantidade"],
+            linha["saldo_html"],
+            linha["minimo_html"],
+            nivel_estoque_html(linha["fracao"]),
         ]
         for linha in linhas
     ]
     if not rows:
-        rows = [[mark_safe('<span class="text-font-subtle-light dark:text-font-subtle-dark">Nenhum item cadastrado no estoque.</span>'), "", ""]]
+        rows = [[mark_safe('<span class="text-font-subtle-light dark:text-font-subtle-dark">Nenhum item abaixo do estoque mínimo.</span>'), "", "", ""]]
     return {
-        "headers": ["Item", "Tipo", "Saldo"],
+        "headers": ["Item", "Saldo", "Mínimo", "Nível"],
         "rows": rows,
     }
 
@@ -427,7 +482,7 @@ def dashboard_context():
 
     serie = serie_mensal(hoje)
     produtos = produtos_mais_vendidos(inicio_atual, fim_atual)
-    alertas = alertas_estoque()
+    faltando = itens_em_falta()
     vencimentos = proximos_vencimentos()
 
     return {
@@ -460,8 +515,8 @@ def dashboard_context():
         "serie_mensal_table": serie_mensal_table(serie),
         "produtos_mais_vendidos": produtos,
         "produtos_mais_vendidos_table": produtos_mais_vendidos_table(produtos),
-        "alertas_estoque": alertas,
-        "alertas_estoque_table": alertas_estoque_table(alertas),
+        "itens_em_falta": faltando,
+        "itens_em_falta_table": itens_em_falta_table(faltando),
         "proximos_vencimentos": vencimentos,
         "proximos_vencimentos_table": proximos_vencimentos_table(vencimentos),
     }

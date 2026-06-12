@@ -44,7 +44,7 @@ class ApresentacaoIngredienteAdmin(ApresentacaoAdmin):
 
 class ItemPrecificavelAdmin(ModelAdmin):
     exclude = ["unidade", "quantidade_por_item", "unidade_por_item", "preco_unitario_atual"]
-    list_display = ["nome", "categoria", "apresentacoes_formatadas", "preco_atual_formatado", "ultima_compra_formatada"]
+    list_display = ["nome", "categoria", "apresentacoes_formatadas", "preco_atual_formatado", "estoque_minimo_formatado", "ultima_compra_formatada"]
     list_filter = [("categoria", RelatedDropdownFilter)]
     search_fields = ["nome", "categoria__nome"]
     readonly_fields = ["preco_atual_formatado", "ultima_compra_formatada"]
@@ -71,6 +71,12 @@ class ItemPrecificavelAdmin(ModelAdmin):
             # Nunca houve compra: "R$ 0,00/kg" seria enganoso — mostra o selo.
             return badge_html("Sem preço de compra", "amber")
         return preco_por_unidade_html(obj.preco_unitario_atual, obj.unidade)
+
+    @admin.display(description="Estoque mínimo", ordering="estoque_minimo")
+    def estoque_minimo_formatado(self, obj):
+        if not obj.estoque_minimo:
+            return "-"
+        return quantidade_html(obj.estoque_minimo, obj.unidade)
 
     @admin.display(description="Última compra em", ordering="ultima_compra_em")
     def ultima_compra_formatada(self, obj):

@@ -84,6 +84,17 @@ class ItemPrecificavel(ComFotoMixin, TimeStampedModel):
         help_text="Média do custo das últimas 3 compras (atualizado automaticamente).",
     )
     ultima_compra_em = models.DateField(null=True, blank=True, editable=False)
+    estoque_minimo = models.DecimalField(
+        "estoque mínimo",
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("0"),
+        help_text=(
+            "Quantidade mínima desejada em estoque, na unidade de estoque do item "
+            "(ex.: 1000 para 1 kg de farinha). Quando o saldo fica abaixo disso, o item "
+            "aparece no alerta de faltas do painel. Deixe 0 para não acompanhar este item."
+        ),
+    )
     foto = models.ImageField(
         "foto",
         upload_to=caminho_foto,
@@ -111,6 +122,11 @@ class ItemPrecificavel(ComFotoMixin, TimeStampedModel):
             self.quantidade_por_item,
             "quantidade_por_item",
             "A quantidade por item comprado deve ser maior que zero.",
+        )
+        validar_nao_negativo(
+            self.estoque_minimo,
+            "estoque_minimo",
+            "O estoque mínimo não pode ser negativo.",
         )
 
     def quantidade_estoque_para_compra(self, quantidade_comprada):
