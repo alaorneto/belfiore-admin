@@ -149,6 +149,10 @@ TIME_ZONE = 'America/Sao_Paulo'
 
 USE_I18N = True
 
+# Traduções do projeto (têm prioridade sobre Django/Unfold). Os .po são compilados
+# em .mo por scripts/compilar_locale.py (não há gettext/msgfmt no ambiente).
+LOCALE_PATHS = [BASE_DIR / "locale"]
+
 USE_THOUSAND_SEPARATOR = True
 
 FORMAT_MODULE_PATH = "config.formats"

@@ -1,0 +1,14 @@
+# Traduções pt-BR do projeto (sobrepõem as do Django/Unfold via LOCALE_PATHS).
+# Compile com `uv run python scripts/compilar_locale.py` (gera o .mo ao lado deste .po;
+# não há gettext/msgfmt no ambiente). Mantenha o .mo versionado junto.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+
+# aria-label do checkbox de seleção de linha nas listas (Unfold admin.py); aparece
+# como "Select record" no modo celular ao selecionar registros.
+msgid "Select record"
+msgstr "Selecionar registro"
