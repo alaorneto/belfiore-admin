@@ -32,9 +32,24 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Mapa dos arquivos principais
 
-- `gestao/models.py` — **toda a lógica de domínio e regras de negócio** (núcleo do sistema).
-- `gestao/admin.py` — admin (CRUD, formatação, proteção de histórico, views customizadas
-  como dashboard, painel de estoque, cópia de receita/produto, ações de venda).
+- `gestao/models/` — **toda a lógica de domínio e regras de negócio** (núcleo do sistema),
+  dividida em **pacote por domínio**: `base.py` (mixins, constantes, conversões de unidade,
+  enums e funções de estoque agnósticas), `catalogo.py`, `compras.py`, `receitas.py`,
+  `produtos.py`, `estoque.py`, `vendas.py`. O `__init__.py` importa os submódulos **em ordem
+  de dependência** (base→catalogo→compras→receitas→produtos→estoque→vendas) e reexporta via
+  `import *`, então `from gestao.models import X` continua valendo. O único ciclo real
+  (compras↔estoque, pelo FK lote→CompraItem) é quebrado com **import local** dentro de
+  `CompraItem.atualizar_lote_estoque`. Migrações que referenciam `gestao.models.caminho_foto*`
+  resolvem pelo reexport.
+- `gestao/admin/` — admin (CRUD, formatação, proteção de histórico, views customizadas),
+  dividido em **pacote por responsabilidade/domínio**: `widgets.py` (R$/%, select2),
+  `forms.py` (4 ModelForms), `views.py` (as 6 views customizadas — dashboard, painel de
+  estoque, relatório, endpoints AJAX — importadas por `config/urls.py`), `common.py` (imports,
+  helpers de HTML/estoque, classes-base `ModelAdmin`/`TabularInline`/`StackedInline`, mixins de
+  imutabilidade) e os domínios `catalogo`/`compras`/`receitas`/`produtos`/`estoque`/`vendas`.
+  `__init__.py` carrega na ordem widgets→common→forms→views→domínios (os domínios fazem o
+  `@admin.register`) e reexporta tudo. ⚠️ Helpers com prefixo `_` (ex.: `_custo_ou_pendente_html`)
+  **não** entram no `import *` — domínios que os usam importam explícito de `common`.
 - `gestao/services/dashboard.py` — monta o contexto do painel inicial.
 - `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque.
 - `gestao/services/relatorios.py` — relatórios da seção "Relatórios" do menu (ex.:
@@ -65,7 +80,13 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `{% block result_list %}` para renderizar a grade de cartões da lista de produtos
   (dados prontos vêm de `ProdutoAdmin.changelist_view` → `produto_cards`).
 - `gestao/static/gestao/js/*.js` — cálculo "ao vivo" nos formulários (receita, produto, venda, perda).
-- `gestao/tests.py` — suíte de testes (≈95 testes; cobre precificação, estoque, admin, dashboard).
+- `gestao/tests/` — suíte de testes (**169 testes**) em **pacote por domínio**: `base.py`
+  (imports, `GestaoBaseTestCase`, fábricas como `comprar_ingrediente`/`criar_produto`/
+  `ingrediente_sem_compra`/`profissional`) + módulos `test_*.py` (precificacao, estoque, vendas,
+  admin_telas, custo_pendente, fotos, kits, relatorios, migracoes, ...) que fazem
+  `from gestao.tests.base import *`.
+- `config/unfold.py` — configuração do tema Unfold (navegação lateral via `NAVIGATION`/helpers
+  `item`/`grupo`, marca, `STYLES`/`SCRIPTS`, cores). Importado por `settings.py` como `UNFOLD`.
 - `gestao/migrations/0001_initial.py` — inclui categorias iniciais (seed).
 - `docs/` — `plano_testes_sistema.md`, `roteiro_qa_fluxo_completo.md`,
   `agente_analia.md` (charter/"alma" do agente **Anália** — assistente das sócias via
@@ -352,6 +373,16 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (refatoração técnica, Fases 1–3 do `docs/plano_melhorias_tecnicas.md`): sem
+  mudança de comportamento (169 testes, sem migrações novas). **Fase 1**: navegação/tema do
+  Unfold extraídos de `settings.py` para `config/unfold.py` (helpers `item`/`grupo` +
+  `NAVIGATION`); limpezas no admin (imports http consolidados, remoção de aliases) e o endpoint
+  `unidade_automatica_view` virou **registro** (`TIPOS_PREVIEW`, dict de lambdas) no lugar de
+  if/elif. **Fase 2**: `tests.py` → pacote `gestao/tests/` por domínio (`base.py` +
+  `test_*.py`), com fábricas nomeadas. **Fase 3**: `models.py` → pacote `gestao/models/`
+  (3a) e `admin.py` → pacote `gestao/admin/` (3b), ambos por domínio — ver "Mapa dos
+  arquivos". Único ciclo de modelos (compras↔estoque) quebrado por import local; helpers `_`
+  do admin não entram no `import *` (import explícito). Pendentes: Fases 4–6 do plano.
 - **2026-06** (KITS — conjuntos de produtos com preço próprio): novo conceito modelado
   **dentro de `Produto`** (`eh_kit=True` + `ProdutoKitItem` + proxy `Kit` com tela própria
   no menu "Receitas → Kits") — assim o kit é vendável como qualquer produto (FK de
