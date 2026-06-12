@@ -372,6 +372,83 @@ class InlineBloqueiaSePaiUsado:
     def has_delete_permission(self, request, obj=None):
         return False if self.pai_bloqueado(obj) else super().has_delete_permission(request, obj)
 
+class ComposicaoInline(TabularInline):
+    """Base declarativa dos inlines de composição (receita/produto/kit).
+
+    Os inlines de ingredientes, receitas, consumíveis, mão de obra, adicionais e itens
+    de kit repetiam o mesmo esqueleto (``autocomplete_fields``, ``readonly_fields``,
+    ``fields`` de 4 itens e os displays de unidade/custo). Aqui cada inline concreto só
+    declara o que muda; o esqueleto e os três displays (``unidade_automatica``,
+    ``quantidade_com_unidade`` e ``custo_formatado``) são gerados a partir dos atributos:
+
+    - ``campo_item``: FK do item da linha (``ingrediente``, ``receita``, ``profissional``,
+      ``tipo``, ``produto_componente``...).
+    - ``campo_quantidade``: campo numérico da linha (``quantidade``, ``horas``, ``percentual``).
+    - ``campo_custo``: atributo do obj com o valor a exibir (``custo`` ou ``valor``).
+    - ``unidade_fixa`` (ex.: ``"h"``, ``"%"``, ``"un"``) **ou** ``atributo_unidade_item``
+      (ex.: ``"unidade"``, ``"rendimento_unidade"``) quando a unidade vem do item.
+    - ``com_pendencia``: usa o selo "Sem preço de compra" quando o custo é pendente.
+    - ``exige_quantidade``: só mostra o custo quando há quantidade > 0.
+    - ``rotulo_custo`` / ``rotulo_quantidade_display``: rótulos das colunas geradas.
+    """
+
+    campo_item = None
+    campo_quantidade = "quantidade"
+    campo_custo = "custo"
+    atributo_unidade_item = None
+    unidade_fixa = None
+    com_pendencia = True
+    exige_quantidade = True
+    rotulo_custo = "Custo"
+    rotulo_quantidade_display = "Quantidade"
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if not cls.campo_item:
+            return
+        cls.autocomplete_fields = [cls.campo_item]
+        cls.readonly_fields = ["unidade_automatica", "custo_formatado"]
+        cls.fields = [cls.campo_item, cls.campo_quantidade, "unidade_automatica", "custo_formatado"]
+        # display_fields: usado pelos inlines bloqueáveis (InlineBloqueiaSePaiUsado) para
+        # exibir "275 g" numa coluna só quando o pai está protegido. Inofensivo nos demais.
+        cls.display_fields = [cls.campo_item, "quantidade_com_unidade", "custo_formatado"]
+        # Métodos de display por subclasse, para honrar os rótulos declarados.
+        cls.unidade_automatica = admin.display(description="Unidade")(
+            lambda self, obj: self._unidade_display(obj)
+        )
+        cls.quantidade_com_unidade = admin.display(description=cls.rotulo_quantidade_display)(
+            lambda self, obj: self._quantidade_display(obj)
+        )
+        cls.custo_formatado = admin.display(description=cls.rotulo_custo)(
+            lambda self, obj: self._custo_display(obj)
+        )
+
+    def _item_id(self, obj):
+        return getattr(obj, f"{self.campo_item}_id", None) if obj else None
+
+    def _unidade(self, obj):
+        if self.unidade_fixa:
+            return self.unidade_fixa
+        return sigla_unidade(getattr(getattr(obj, self.campo_item), self.atributo_unidade_item))
+
+    def _unidade_display(self, obj):
+        return self._unidade(obj) if self._item_id(obj) else "-"
+
+    def _quantidade_display(self, obj):
+        if not self._item_id(obj):
+            return "-"
+        return quantidade_html(getattr(obj, self.campo_quantidade), self._unidade(obj))
+
+    def _custo_display(self, obj):
+        if not self._item_id(obj):
+            return "-"
+        if self.exige_quantidade and not getattr(obj, self.campo_quantidade):
+            return "-"
+        valor = getattr(obj, self.campo_custo)
+        if self.com_pendencia:
+            return _custo_ou_pendente_html(valor, obj.tem_custo_pendente)
+        return dinheiro_html(valor)
+
 class ReceitaInlineBloqueada(InlineBloqueiaSePaiUsado):
     def pai_bloqueado(self, obj):
         return receita_tem_uso_historico(obj)

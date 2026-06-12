@@ -9,112 +9,42 @@ from gestao.admin.widgets import PercentInput, PrecoInput
 class TipoAdicionalProdutoAdmin(ModelAdmin):
     search_fields = ["nome", "descricao"]
 
-class ProdutoReceitaInline(TabularInline):
+class ProdutoReceitaInline(ComposicaoInline):
     model = ProdutoReceita
     empty_message = "Este produto não possui receitas."
-    autocomplete_fields = ["receita"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["receita", "quantidade", "unidade_automatica", "custo_formatado"]
+    campo_item = "receita"
+    atributo_unidade_item = "rendimento_unidade"
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return sigla_unidade(obj.receita.rendimento_unidade) if obj and obj.receita_id else "-"
-
-    @admin.display(description="Quantidade")
-    def quantidade_com_unidade(self, obj):
-        if obj and obj.receita_id:
-            return quantidade_html(obj.quantidade, obj.receita.rendimento_unidade)
-        return "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.receita_id and obj.quantidade:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
-
-class ProdutoIngredienteInline(TabularInline):
+class ProdutoIngredienteInline(ComposicaoInline):
     model = ProdutoIngrediente
     empty_message = "Este produto não possui ingredientes."
-    autocomplete_fields = ["ingrediente"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
+    campo_item = "ingrediente"
+    atributo_unidade_item = "unidade"
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return sigla_unidade(obj.ingrediente.unidade) if obj and obj.ingrediente_id else "-"
-
-    @admin.display(description="Quantidade")
-    def quantidade_com_unidade(self, obj):
-        if obj and obj.ingrediente_id:
-            return quantidade_html(obj.quantidade, obj.ingrediente.unidade)
-        return "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.ingrediente_id and obj.quantidade:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
-
-class ProdutoConsumivelInline(TabularInline):
+class ProdutoConsumivelInline(ComposicaoInline):
     model = ProdutoConsumivel
     empty_message = "Este produto não possui consumíveis."
-    autocomplete_fields = ["consumivel"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["consumivel", "quantidade", "unidade_automatica", "custo_formatado"]
+    campo_item = "consumivel"
+    atributo_unidade_item = "unidade"
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return sigla_unidade(obj.consumivel.unidade) if obj and obj.consumivel_id else "-"
-
-    @admin.display(description="Quantidade")
-    def quantidade_com_unidade(self, obj):
-        if obj and obj.consumivel_id:
-            return quantidade_html(obj.quantidade, obj.consumivel.unidade)
-        return "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.consumivel_id and obj.quantidade:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
-
-class ProdutoTrabalhoInline(TabularInline):
+class ProdutoTrabalhoInline(ComposicaoInline):
     model = ProdutoTrabalho
     empty_message = "Este produto não tem mão de obra registrada."
-    autocomplete_fields = ["profissional"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["profissional", "horas", "unidade_automatica", "custo_formatado"]
+    campo_item = "profissional"
+    campo_quantidade = "horas"
+    unidade_fixa = "h"
+    com_pendencia = False
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return "h" if obj and obj.profissional_id else "-"
-
-    @admin.display(description="Horas")
-    def horas_formatada(self, obj):
-        return quantidade_html(obj.horas, "h") if obj and obj.pk else "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.profissional_id and obj.horas else "-"
-
-class ProdutoAdicionalPercentualInline(TabularInline):
+class ProdutoAdicionalPercentualInline(ComposicaoInline):
     model = ProdutoAdicionalPercentual
     empty_message = "Este produto não possui adicionais."
-    autocomplete_fields = ["tipo"]
-    readonly_fields = ["unidade_automatica", "valor_formatado"]
-    fields = ["tipo", "percentual", "unidade_automatica", "valor_formatado"]
-
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return "%" if obj and obj.tipo_id else "-"
-
-    @admin.display(description="Percentual")
-    def percentual_formatado(self, obj):
-        return format_html('<span class="number-cell">{}</span>', formatar_percentual(obj.percentual)) if obj and obj.pk else "-"
-
-    @admin.display(description="Valor")
-    def valor_formatado(self, obj):
-        return dinheiro_html(obj.valor) if obj and obj.tipo_id else "-"
+    campo_item = "tipo"
+    campo_quantidade = "percentual"
+    campo_custo = "valor"
+    unidade_fixa = "%"
+    com_pendencia = False
+    exige_quantidade = False  # mostra o valor a partir do tipo, sem exigir percentual
+    rotulo_custo = "Valor"
 
 class ProdutoKitItemFormSet(forms.BaseInlineFormSet):
     """Garante que um kit tenha pelo menos 2 produtos (senão não é um kit)."""
@@ -133,25 +63,14 @@ class ProdutoKitItemFormSet(forms.BaseInlineFormSet):
         if len(componentes) < 2:
             raise ValidationError("Um kit precisa de pelo menos 2 produtos. Adicione os produtos que o compõem.")
 
-class ProdutoKitItemInline(TabularInline):
+class ProdutoKitItemInline(ComposicaoInline):
     model = ProdutoKitItem
     fk_name = "produto"
     formset = ProdutoKitItemFormSet
     empty_message = "Este kit ainda não tem produtos."
     verbose_name_plural = "Produtos do kit"
-    autocomplete_fields = ["produto_componente"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["produto_componente", "quantidade", "unidade_automatica", "custo_formatado"]
-
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return "un" if obj and obj.produto_componente_id else "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.produto_componente_id and obj.quantidade:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
+    campo_item = "produto_componente"
+    unidade_fixa = "un"
 
 class LoteProdutoInline(TabularInline):
     model = LoteProduto

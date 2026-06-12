@@ -4,79 +4,30 @@ from gestao.admin.common import *  # noqa: F401,F403
 from gestao.admin.common import _custo_ou_pendente_html
 
 
-class ReceitaIngredienteInline(ReceitaInlineBloqueada, TabularInline):
+class ReceitaIngredienteInline(ReceitaInlineBloqueada, ComposicaoInline):
     model = ReceitaIngrediente
     empty_message = "Esta receita não possui ingredientes."
-    autocomplete_fields = ["ingrediente"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["ingrediente", "quantidade", "unidade_automatica", "custo_formatado"]
-    # Quando a receita está bloqueada (somente leitura), mostra "275 g" numa coluna só.
-    display_fields = ["ingrediente", "quantidade_com_unidade", "custo_formatado"]
+    campo_item = "ingrediente"
+    atributo_unidade_item = "unidade"
+    exige_quantidade = False  # mostra o custo de toda linha salva (mesmo sem qtd)
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        if obj and obj.ingrediente_id:
-            return sigla_unidade(obj.ingrediente.unidade)
-        return "-"
-
-    @admin.display(description="Quantidade")
-    def quantidade_com_unidade(self, obj):
-        if obj and obj.ingrediente_id:
-            return quantidade_html(obj.quantidade, obj.ingrediente.unidade)
-        return "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.pk:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
-
-class ReceitaReceitaInline(ReceitaInlineBloqueada, TabularInline):
+class ReceitaReceitaInline(ReceitaInlineBloqueada, ComposicaoInline):
     model = ReceitaReceita
     empty_message = "Esta receita não usa outras receitas como ingrediente."
     fk_name = "receita"
-    autocomplete_fields = ["receita_base"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["receita_base", "quantidade", "unidade_automatica", "custo_formatado"]
-    display_fields = ["receita_base", "quantidade_com_unidade", "custo_formatado"]
+    campo_item = "receita_base"
+    atributo_unidade_item = "rendimento_unidade"
+    exige_quantidade = False
 
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        if obj and obj.receita_base_id:
-            return sigla_unidade(obj.receita_base.rendimento_unidade)
-        return "-"
-
-    @admin.display(description="Quantidade")
-    def quantidade_com_unidade(self, obj):
-        if obj and obj.receita_base_id:
-            return quantidade_html(obj.quantidade, obj.receita_base.rendimento_unidade)
-        return "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        if obj and obj.pk:
-            return _custo_ou_pendente_html(obj.custo, obj.tem_custo_pendente)
-        return "-"
-
-class ReceitaTrabalhoInline(ReceitaInlineBloqueada, TabularInline):
+class ReceitaTrabalhoInline(ReceitaInlineBloqueada, ComposicaoInline):
     model = ReceitaTrabalho
     empty_message = "Esta receita não tem mão de obra registrada."
-    autocomplete_fields = ["profissional"]
-    readonly_fields = ["unidade_automatica", "custo_formatado"]
-    fields = ["profissional", "horas", "unidade_automatica", "custo_formatado"]
-    display_fields = ["profissional", "horas_formatada", "custo_formatado"]
-
-    @admin.display(description="Unidade")
-    def unidade_automatica(self, obj):
-        return "h" if obj and obj.profissional_id else "-"
-
-    @admin.display(description="Horas")
-    def horas_formatada(self, obj):
-        return quantidade_html(obj.horas, "h") if obj and obj.pk else "-"
-
-    @admin.display(description="Custo")
-    def custo_formatado(self, obj):
-        return dinheiro_html(obj.custo) if obj and obj.pk else "-"
+    campo_item = "profissional"
+    campo_quantidade = "horas"
+    unidade_fixa = "h"
+    com_pendencia = False  # mão de obra tem custo/hora próprio, nunca pendente
+    exige_quantidade = False
+    rotulo_quantidade_display = "Horas"
 
 @admin.register(Receita)
 class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
