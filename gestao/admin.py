@@ -22,9 +22,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.deletion import ProtectedError
-from django.http import HttpResponseRedirect
-from django.http import Http404
-from django.http import JsonResponse
+from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -164,10 +162,6 @@ def relatorio_distribuicao_receita_view(request):
         "permite_avancar": mes_seguinte <= primeiro_dia_mes(hoje),
     }
     return TemplateResponse(request, "admin/gestao/relatorio_distribuicao_receita.html", context)
-
-
-def dinheiro(valor):
-    return formatar_dinheiro(valor)
 
 
 def _custo_ou_pendente_html(custo, pendente):
@@ -2298,40 +2292,57 @@ def painel_estoque_view(request):
     return TemplateResponse(request, "admin/gestao/estoque_painel.html", context)
 
 
-def unidade_automatica_view(request, tipo, pk):
-    quantidade = decimal_parametro(request.GET.get("quantidade"))
-    custo = Decimal("0")
-    pendente = False
+# Tipos suportados pelo preview de custo ao vivo das linhas de receita/produto/kit.
+# Cada tipo declara: modelo, unidade de exibição, cálculo do custo p/ uma quantidade
+# e se está pendente de preço de compra. Adicionar um tipo = só mais uma entrada aqui
+# (mesmo padrão do TIPOS_ESTOQUE em services/estoque.py).
+TIPOS_PREVIEW = {
+    "ingrediente": {
+        "modelo": Ingrediente,
+        "unidade": lambda item: sigla_unidade(item.unidade),
+        "custo": lambda item, qtd: item.custo_para_quantidade(qtd),
+        "pendente": lambda item: item.tem_custo_pendente,
+    },
+    "consumivel": {
+        "modelo": Consumivel,
+        "unidade": lambda item: sigla_unidade(item.unidade),
+        "custo": lambda item, qtd: item.custo_para_quantidade(qtd),
+        "pendente": lambda item: item.tem_custo_pendente,
+    },
+    "receita": {
+        "modelo": Receita,
+        "unidade": lambda item: sigla_unidade(item.rendimento_unidade),
+        "custo": lambda item, qtd: item.custo_para_quantidade(qtd),
+        "pendente": lambda item: item.tem_custo_pendente,
+    },
+    "profissional": {
+        "modelo": Profissional,
+        "unidade": lambda item: "h",
+        "custo": lambda item, qtd: item.custo_hora * qtd,
+        "pendente": lambda item: False,
+    },
+    # "Produtos do kit": o custo do componente é o custo de produção completo do
+    # produto (itens + mão de obra + adicionais) × quantidade.
+    "produto": {
+        "modelo": Produto,
+        "unidade": lambda item: "un",
+        "custo": lambda item, qtd: item.subtotal_pos_adicionais * qtd,
+        "pendente": lambda item: item.tem_custo_pendente,
+    },
+}
 
-    if tipo == "ingrediente":
-        item = get_object_or_404(Ingrediente, pk=pk)
-        unidade = sigla_unidade(item.unidade)
-        custo = item.custo_para_quantidade(quantidade)
-        pendente = item.tem_custo_pendente
-    elif tipo == "consumivel":
-        item = get_object_or_404(Consumivel, pk=pk)
-        unidade = sigla_unidade(item.unidade)
-        custo = item.custo_para_quantidade(quantidade)
-        pendente = item.tem_custo_pendente
-    elif tipo == "receita":
-        item = get_object_or_404(Receita, pk=pk)
-        unidade = sigla_unidade(item.rendimento_unidade)
-        custo = item.custo_para_quantidade(quantidade)
-        pendente = item.tem_custo_pendente
-    elif tipo == "profissional":
-        item = get_object_or_404(Profissional, pk=pk)
-        unidade = "h"
-        custo = item.custo_hora * quantidade
-    elif tipo == "produto":
-        # Usado nas linhas de "Produtos do kit": o custo do componente é o custo de
-        # produção completo do produto (itens + mão de obra + adicionais) × quantidade.
-        item = get_object_or_404(Produto, pk=pk)
-        unidade = "un"
-        custo = item.subtotal_pos_adicionais * quantidade
-        pendente = item.tem_custo_pendente
-    else:
+
+def unidade_automatica_view(request, tipo, pk):
+    config = TIPOS_PREVIEW.get(tipo)
+    if config is None:
         raise Http404("Tipo de unidade inexistente.")
-    return JsonResponse({"unidade": unidade or "-", "custo": dinheiro(custo), "pendente": pendente})
+    quantidade = decimal_parametro(request.GET.get("quantidade"))
+    item = get_object_or_404(config["modelo"], pk=pk)
+    return JsonResponse({
+        "unidade": config["unidade"](item) or "-",
+        "custo": formatar_dinheiro(config["custo"](item, quantidade)),
+        "pendente": config["pendente"](item),
+    })
 
 
 def perda_lote_info_view(request, tipo, pk):
