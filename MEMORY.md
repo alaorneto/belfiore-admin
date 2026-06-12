@@ -52,7 +52,16 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `__init__.py` carrega na ordem widgets→common→forms→views→domínios (os domínios fazem o
   `@admin.register`) e reexporta tudo. ⚠️ Helpers com prefixo `_` (ex.: `_custo_ou_pendente_html`)
   **não** entram no `import *` — domínios que os usam importam explícito de `common`.
-- `gestao/services/dashboard.py` — monta o contexto do painel inicial.
+- `gestao/services/dashboard.py` — monta o contexto do painel inicial. O card **"Itens
+  faltando no estoque"** (`itens_em_falta`) lista só ingredientes/consumíveis com
+  `estoque_minimo > 0` cujo saldo está **abaixo do mínimo**, ordenados por **urgência
+  proporcional** (`saldo ÷ mínimo`, não quantidade absoluta) e com barra colorida
+  vermelho→amarelo (`cor_nivel_estoque`/`nivel_estoque_html`; CSS `.belf-nivel` em
+  `dashboard-admin.css`).
+- `locale/pt_BR/LC_MESSAGES/django.po` (+`.mo`) — traduções pt-BR do projeto (têm prioridade
+  sobre Django/Unfold via `LOCALE_PATHS`); ex.: "Select record" → "Selecionar registro" (o
+  aria-label do checkbox de seleção das listas no mobile). Sem `gettext`/`msgfmt` no ambiente:
+  o `.mo` é gerado por **`scripts/compilar_locale.py`** (rodar após editar o `.po`; versionar o `.mo`).
 - `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque. O saldo do
   painel (`linhas_estoque`) vem de **agregação anotada** (`Sum` com filtro de saldo > 0),
   uma query por tipo (não item a item); `total_lotes` segue para a tela de detalhe.
@@ -97,7 +106,7 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   do admin, confere a âncora de cada uma e tira screenshots; modo `--assert` para pré-release.
   Credenciais/alvo por env (`BELFIORE_SMOKE_*`). **Não** faz parte da suíte (não há teste de
   JS) — é a rede de segurança manual para regressões de UI/JS. Saída em `tmp_screens/` (gitignore).
-- `gestao/tests/` — suíte de testes (**177 testes**) em **pacote por domínio**: `base.py`
+- `gestao/tests/` — suíte de testes (**184 testes**) em **pacote por domínio**: `base.py`
   (imports, `GestaoBaseTestCase`, fábricas como `comprar_ingrediente`/`criar_produto`/
   `ingrediente_sem_compra`/`profissional`) + módulos `test_*.py` (precificacao, estoque, vendas,
   admin_telas, custo_pendente, fotos, kits, relatorios, migracoes, **performance**, ...) que
@@ -149,6 +158,11 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 5. **Vendas** (`Venda` + `VendaItem`): ao ficarem prontas/entregues, **reservam** (debitam)
    lotes de produto; ao serem canceladas, **estornam**.
 6. **Perdas** (`PerdaEstoque`): baixa manual de saldo de um único lote.
+
+**Estoque mínimo**: `ItemPrecificavel` (Ingrediente/Consumível) tem `estoque_minimo`
+(na unidade de estoque; 0 = não acompanhar). Alimenta o card "Itens faltando no estoque"
+do painel (ver `services/dashboard.py` no Mapa) — só itens com saldo < mínimo, ordenados
+pela **fração** `saldo ÷ mínimo` (proporcional, não absoluta).
 
 ### Cadeia de precificação do produto (ordem)
 
@@ -402,6 +416,19 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   (atenção: **migrações de banco não são revertidas** automaticamente).
 
 ## Histórico de mudanças relevantes
+
+- **2026-06** (estoque mínimo + painel de faltas + i18n): (1) novo campo `estoque_minimo`
+  em `ItemPrecificavel` (Ingrediente/Consumível; migração `0012`) com validação não-negativa
+  (no `clean`/`full_clean`, pois `ItemPrecificavel` não roda `full_clean` no `save`) e coluna
+  na lista do admin. (2) O card do painel "Menores saldos de estoque" virou **"Itens faltando
+  no estoque"**: `alertas_estoque`→**`itens_em_falta`** mostra só itens abaixo do mínimo,
+  ordenados pela **fração proporcional** `saldo ÷ mínimo` (um item a 5% do mínimo é mais
+  crítico que outro a 50%, mesmo com mais unidades), com barra colorida vermelho→amarelo
+  (`cor_nivel_estoque`/`nivel_estoque_html` + `.belf-nivel` no `dashboard-admin.css ?v=6`).
+  (3) Tradução pt-BR de "Select record" → "Selecionar registro" via `locale/pt_BR` +
+  `LOCALE_PATHS` + `scripts/compilar_locale.py` (gera o `.mo` sem `gettext`). **184 testes**
+  (7 novos em `test_estoque_minimo.py`). Validado no navegador (painel com gradiente/ordem,
+  campo no formulário, aria-label traduzido).
 
 - **2026-06** (refatoração técnica, Fase 6 do `docs/plano_melhorias_tecnicas.md` — última):
   **4.1** `ReceitaAdmin`/`ProdutoAdmin` ganham `prefetch_related` da composição (constante
