@@ -197,9 +197,31 @@ class ProdutoAdmin(TextareaAlturaMixin, ModelAdmin):
         css = {"all": ("gestao/css/produto-admin.css",)}
         js = ("gestao/js/admin-live-utils.js", "gestao/js/linhas-live.js", "gestao/js/produto-admin.js")
 
+    # Prefetch da composição usada por preco_venda/tem_custo_pendente em cada cartão da
+    # lista (e no resumo do formulário). Sem isto, a vitrine faz dezenas de queries por
+    # cartão (receitas→ingredientes/trabalhos recursivamente, consumíveis, adicionais,
+    # e a composição de cada produto componente de kit). Cobre os níveis dominantes; a
+    # recursão profunda de sub-receitas além de 1 nível ainda consulta, mas é rara.
+    PREFETCH_COMPOSICAO = [
+        "fotos",  # alimentam a grade de cartões
+        "receitas__receita__ingredientes__ingrediente",
+        "receitas__receita__trabalhos__profissional",
+        "receitas__receita__receitas_base__receita_base__ingredientes__ingrediente",
+        "receitas__receita__receitas_base__receita_base__trabalhos__profissional",
+        "ingredientes__ingrediente",
+        "consumiveis__consumivel",
+        "trabalhos__profissional",
+        "adicionais",
+        "itens_kit__produto_componente__receitas__receita__ingredientes__ingrediente",
+        "itens_kit__produto_componente__receitas__receita__trabalhos__profissional",
+        "itens_kit__produto_componente__ingredientes__ingrediente",
+        "itens_kit__produto_componente__consumiveis__consumivel",
+        "itens_kit__produto_componente__trabalhos__profissional",
+        "itens_kit__produto_componente__adicionais",
+    ]
+
     def get_queryset(self, request):
-        # As fotos alimentam a grade de cartões da lista; prefetch evita N+1.
-        return super().get_queryset(request).prefetch_related("fotos")
+        return super().get_queryset(request).prefetch_related(*self.PREFETCH_COMPOSICAO)
 
     def get_inlines(self, request, obj=None):
         # Um kit aberto pela tela de Produtos mostra a composição certa (produtos

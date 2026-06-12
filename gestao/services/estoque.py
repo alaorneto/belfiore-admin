@@ -7,6 +7,7 @@ por produção/venda/perda), sempre formatados na unidade correta de cada tipo.
 
 from decimal import Decimal
 
+from django.db.models import Q, Sum
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -84,11 +85,27 @@ def linha_estoque(tipo, item, quantidade):
 
 
 def linhas_estoque():
+    """Linhas do painel de estoque (saldo de cada item por tipo).
+
+    O saldo de cada item vem de uma **anotação agregada** (uma query por tipo, em vez
+    de uma por item): soma do ``quantidade_disponivel`` dos lotes com saldo positivo —
+    mesmo critério de :func:`total_lotes`, que segue servindo para a tela de detalhe.
+    """
     linhas = []
     for tipo, config in TIPOS_ESTOQUE.items():
-        itens = config["modelo"].objects.filter(**config.get("filtro", {})).order_by("nome")
+        itens = (
+            config["modelo"]
+            .objects.filter(**config.get("filtro", {}))
+            .annotate(
+                saldo_estoque=Sum(
+                    "lotes__quantidade_disponivel",
+                    filter=Q(lotes__quantidade_disponivel__gt=0),
+                )
+            )
+            .order_by("nome")
+        )
         for item in itens:
-            linhas.append(linha_estoque(tipo, item, total_lotes(item)))
+            linhas.append(linha_estoque(tipo, item, item.saldo_estoque or Decimal("0")))
     return linhas
 
 

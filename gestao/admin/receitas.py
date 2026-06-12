@@ -64,6 +64,18 @@ class ReceitaAdmin(ProtegidoPorHistoricoAdmin, TextareaAlturaMixin, ModelAdmin):
     ]
     inlines = [ReceitaIngredienteInline, ReceitaReceitaInline, ReceitaTrabalhoInline]
 
+    # Prefetch da composição usada pelas colunas de custo/pendência da lista (custo por
+    # ingredientes/receitas/trabalho e total), evitando N+1 por linha.
+    PREFETCH_COMPOSICAO = [
+        "ingredientes__ingrediente",
+        "trabalhos__profissional",
+        "receitas_base__receita_base__ingredientes__ingrediente",
+        "receitas_base__receita_base__trabalhos__profissional",
+    ]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related(*self.PREFETCH_COMPOSICAO)
+
     def get_urls(self):
         urls = super().get_urls()
         custom_urls = [
