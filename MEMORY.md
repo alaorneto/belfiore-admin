@@ -53,10 +53,16 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   `@admin.register`) e reexporta tudo. ⚠️ Helpers com prefixo `_` (ex.: `_custo_ou_pendente_html`)
   **não** entram no `import *` — domínios que os usam importam explícito de `common`.
 - `gestao/services/dashboard.py` — monta o contexto do painel inicial.
-- `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque.
+- `gestao/services/estoque.py` — saldos e extrato de movimentos de estoque. O saldo do
+  painel (`linhas_estoque`) vem de **agregação anotada** (`Sum` com filtro de saldo > 0),
+  uma query por tipo (não item a item); `total_lotes` segue para a tela de detalhe.
 - `gestao/services/relatorios.py` — relatórios da seção "Relatórios" do menu (ex.:
   distribuição da receita por componente de custo), todos lendo da fotografia congelada
-  de custo da venda (`VendaItemCusto`), não do custo atual do produto.
+  de custo da venda (`VendaItemCusto`), não do custo atual do produto. **Registro**
+  `RELATORIOS` (slug/título/ícone/service/tabela/template) + `relatorio_por_slug`/
+  `nome_url_relatorio`: a view genérica `relatorio_view(request, slug)` (em `admin/views.py`)
+  e as rotas (`config/urls.py`) são geradas da lista. Novo relatório = 1 entrada aqui
+  (+ 1 linha no menu de `config/unfold.py`, que roda antes do app registry e não importa este módulo).
 - `gestao/utils/formatacao.py` — formatação pt-BR (dinheiro, quantidade+unidade, datas, CPF/telefone).
 - `gestao/utils/imagens.py` — `redimensionar()` (Pillow): reduz a imagem enviada (lado máximo)
   e gera miniatura; usado pelo `ComFotoMixin` (foto única) e por `ProdutoFoto.save`.
@@ -91,11 +97,12 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
   do admin, confere a âncora de cada uma e tira screenshots; modo `--assert` para pré-release.
   Credenciais/alvo por env (`BELFIORE_SMOKE_*`). **Não** faz parte da suíte (não há teste de
   JS) — é a rede de segurança manual para regressões de UI/JS. Saída em `tmp_screens/` (gitignore).
-- `gestao/tests/` — suíte de testes (**169 testes**) em **pacote por domínio**: `base.py`
+- `gestao/tests/` — suíte de testes (**177 testes**) em **pacote por domínio**: `base.py`
   (imports, `GestaoBaseTestCase`, fábricas como `comprar_ingrediente`/`criar_produto`/
   `ingrediente_sem_compra`/`profissional`) + módulos `test_*.py` (precificacao, estoque, vendas,
-  admin_telas, custo_pendente, fotos, kits, relatorios, migracoes, ...) que fazem
-  `from gestao.tests.base import *`.
+  admin_telas, custo_pendente, fotos, kits, relatorios, migracoes, **performance**, ...) que
+  fazem `from gestao.tests.base import *`. `test_performance.py` usa `CaptureQueriesContext`
+  para garantir que listas/painel **não escalam queries** com o nº de itens (N+1).
 - `config/unfold.py` — configuração do tema Unfold (navegação lateral via `NAVIGATION`/helpers
   `item`/`grupo`, marca, `STYLES`/`SCRIPTS`, cores). Importado por `settings.py` como `UNFOLD`.
 - `gestao/migrations/0001_initial.py` — inclui categorias iniciais (seed).
@@ -396,6 +403,14 @@ baixa de estoque) → vendas, tudo com **controle de estoque por lote e validade
 
 ## Histórico de mudanças relevantes
 
+- **2026-06** (refatoração técnica, Fase 6 do `docs/plano_melhorias_tecnicas.md` — última):
+  **4.1** `ReceitaAdmin`/`ProdutoAdmin` ganham `prefetch_related` da composição (constante
+  `PREFETCH_COMPOSICAO`) → fim do N+1 por linha/cartão. **4.2** `linhas_estoque` passou a
+  somar saldo por **agregação** (`Sum` filtrada), uma query por tipo. **3.2** registro de
+  relatórios (`RELATORIOS` + `relatorio_view` genérica + rotas geradas; ver "Mapa →
+  services/relatorios"). **5.2** novos testes de POST do admin (ações de venda, cópia de
+  receita, relatório) + **`test_performance.py`** (assertNumQueries que não escalam).
+  **177 testes** (8 novos), sem migrações. Plano de melhorias técnicas concluído (Fases 1–6).
 - **2026-06** (refatoração técnica, Fase 5 do `docs/plano_melhorias_tecnicas.md`): **2.2**
   o ciclo do JS de "linhas ao vivo" (duplicado ~70% entre `produto-admin.js` e
   `receita-admin-live.js`) virou o módulo comum **`linhas-live.js`**
