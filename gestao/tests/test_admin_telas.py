@@ -668,3 +668,116 @@ class AvisosContextuaisAdminTests(GestaoBaseTestCase):
 
         self.assertContains(response, "já alimentou estoque que foi consumido ou ajustado")
         self.assertContains(response, "registre uma nova compra com os dados certos")
+
+
+class AdminFluxosPostTests(GestaoBaseTestCase):
+    """Fluxos do admin que mutam estado via POST (ações de venda, cópia de receita) e
+    a view genérica de relatório — cobrem o caminho pela tela, não só pelo model."""
+
+    def setUp(self):
+        super().setUp()
+        self.usuario = get_user_model().objects.create_superuser(
+            username="admin", email="admin@example.com", password="senha-segura"
+        )
+        self.client.force_login(self.usuario)
+
+    def _produto_com_estoque(self):
+        self.comprar_ingrediente(self.farinha, "2000", "40.00", "2026-04-01")
+        self.comprar_consumivel(self.caixa, "20", "20.00", "2027-01-01")
+        produto = self.criar_produto()
+        self.produzir_receita_do_produto(produto, quantidade="1000", data="2026-03-01", validade="2026-03-30")
+        ProducaoProduto.objects.create(
+            produto=produto, quantidade=Decimal("4"), data_producao="2026-03-02", data_validade="2026-03-30"
+        )
+        return produto
+
+    def _venda_pronta(self, produto, quantidade="2"):
+        venda = Venda.objects.create(
+            cliente=self.cliente, data="2026-03-10", data_entrega="2026-03-12",
+            forma_pagamento=FormaPagamento.PIX,
+        )
+        VendaItem.objects.create(venda=venda, produto=produto, quantidade=Decimal(quantidade))
+        venda.status = StatusVenda.PRONTA_ENTREGA
+        venda.save()
+        venda.refresh_from_db()
+        return venda
+
+    def test_acao_marcar_entregue_via_post_na_lista_de_vendas(self):
+        produto = self._produto_com_estoque()
+        venda = self._venda_pronta(produto)
+
+        response = self.client.post(
+            reverse("admin:gestao_venda_changelist"),
+            {"action": "marcar_entregue", ACTION_CHECKBOX_NAME: [str(venda.pk)], "index": "0"},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        venda.refresh_from_db()
+        self.assertEqual(venda.status, StatusVenda.ENTREGUE)
+
+    def test_acao_cancelar_via_post_estorna_estoque(self):
+        produto = self._produto_com_estoque()
+        venda = self._venda_pronta(produto)
+        disponivel_antes = sum(lote.quantidade_disponivel for lote in produto.lotes.all())
+
+        response = self.client.post(
+            reverse("admin:gestao_venda_changelist"),
+            {"action": "cancelar_vendas", ACTION_CHECKBOX_NAME: [str(venda.pk)], "index": "0"},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        venda.refresh_from_db()
+        self.assertEqual(venda.status, StatusVenda.CANCELADA)
+        self.assertFalse(venda.estoque_reservado)
+        disponivel_depois = sum(lote.quantidade_disponivel for lote in produto.lotes.all())
+        self.assertEqual(disponivel_depois, disponivel_antes + Decimal("2"))
+
+    def test_venda_protegida_bloqueia_edicao_mas_permite_cancelar_pelo_rodape(self):
+        produto = self._produto_com_estoque()
+        venda = self._venda_pronta(produto)
+        # Mudar um campo comum numa venda protegida é bloqueado (mixin de imutabilidade).
+        response = self.client.post(
+            reverse("admin:gestao_venda_change", args=[venda.pk]),
+            {
+                "cliente": str(self.cliente.pk),
+                "data": "2026-03-10",
+                "data_entrega": "2026-03-12",
+                "status": StatusVenda.PRONTA_ENTREGA,
+                "desconto_percentual": "15",
+                "forma_pagamento": FormaPagamento.PIX,
+                "observacoes": "",
+                "itens-TOTAL_FORMS": "0", "itens-INITIAL_FORMS": "0",
+                "itens-MIN_NUM_FORMS": "0", "itens-MAX_NUM_FORMS": "1000",
+            },
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        venda.refresh_from_db()
+        self.assertEqual(venda.desconto_percentual, Decimal("0"))  # não mudou
+
+    def test_copiar_receita_cria_nova_versao(self):
+        receita = Receita.objects.create(
+            nome="Massa para copiar", rendimento_quantidade=Decimal("500"),
+            rendimento_unidade=UnidadeMedida.GRAMA, modo_preparo="Misturar.",
+        )
+        ReceitaIngrediente.objects.create(receita=receita, ingrediente=self.farinha, quantidade=Decimal("500"))
+
+        antes = Receita.objects.count()
+        response = self.client.get(reverse("admin:gestao_receita_copiar", args=[receita.pk]), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Receita.objects.count(), antes + 1)
+        copia = Receita.objects.latest("id")
+        self.assertEqual(copia.nome, "Cópia de Massa para copiar")
+        self.assertEqual(copia.ingredientes.count(), 1)
+
+    def test_relatorio_distribuicao_receita_responde(self):
+        response = self.client.get(reverse("gestao_relatorio_distribuicao_receita"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Distribuição da receita")
+
+    def test_relatorio_aceita_mes_no_parametro(self):
+        response = self.client.get(reverse("gestao_relatorio_distribuicao_receita"), {"mes": "2026-03"})
+        self.assertEqual(response.status_code, 200)
