@@ -80,7 +80,9 @@ class VendaItemAdmin(VendaItemDisplayMixin, ModelAdmin):
         return self._total_display(obj)
 
 @admin.register(Venda)
-class VendaAdmin(ModelAdmin):
+class VendaAdmin(ProtegidoPorHistoricoAdmin, ModelAdmin):
+    campos_protegidos = ["cliente", "data", "data_entrega", "status", "desconto_percentual", "forma_pagamento", "observacoes"]
+    mensagem_bloqueio = "Esta venda já movimentou estoque e não pode ser alterada."
     list_display = [
         "data",
         "cliente",
@@ -134,13 +136,15 @@ class VendaAdmin(ModelAdmin):
             }
         )
 
-    def get_readonly_fields(self, request, obj=None):
-        readonly_fields = list(super().get_readonly_fields(request, obj))
-        if venda_tem_uso_historico(obj):
-            for field in ["cliente", "data", "data_entrega", "status", "desconto_percentual", "forma_pagamento", "observacoes"]:
-                if field not in readonly_fields:
-                    readonly_fields.append(field)
-        return readonly_fields
+    def esta_protegido(self, obj):
+        return venda_tem_uso_historico(obj)
+
+    def mudanca_permitida(self, request, obj, form):
+        # As ações de rodapé (entregar/cancelar) podem salvar mesmo com a venda protegida.
+        return (
+            "gestao_venda_cancelar_venda_submit" in request.POST
+            or "gestao_venda_marcar_entregue_submit" in request.POST
+        )
 
     def get_actions_submit_line(self, request, object_id):
         venda = get_object_or_404(Venda, pk=object_id)
@@ -155,23 +159,6 @@ class VendaAdmin(ModelAdmin):
             for action in super().get_actions_submit_line(request, object_id)
             if action.action_name in nomes_disponiveis
         ]
-
-    def has_delete_permission(self, request, obj=None):
-        return super().has_delete_permission(request, obj)
-
-    def save_model(self, request, obj, form, change):
-        cancelamento_solicitado = "gestao_venda_cancelar_venda_submit" in request.POST
-        entrega_solicitada = "gestao_venda_marcar_entregue_submit" in request.POST
-        if (
-            change
-            and venda_tem_uso_historico(obj)
-            and form.changed_data
-            and not cancelamento_solicitado
-            and not entrega_solicitada
-        ):
-            messages.error(request, "Esta venda já movimentou estoque e não pode ser alterada.")
-            return
-        super().save_model(request, obj, form, change)
 
     def get_change_form_alert(self, request, obj=None):
         if not venda_tem_uso_historico(obj):

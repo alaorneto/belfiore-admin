@@ -1,7 +1,6 @@
 """Admin de produtos e kits."""
 
 from gestao.admin.common import *  # noqa: F401,F403
-from gestao.admin.common import _custo_ou_pendente_html
 from gestao.admin.widgets import PercentInput, PrecoInput
 
 

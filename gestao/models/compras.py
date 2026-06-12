@@ -31,6 +31,20 @@ class Compra(TimeStampedModel):
     def total(self):
         return sum((item.total for item in self.itens.all()), Decimal("0"))
 
+    def tem_uso_historico(self):
+        """True se algum lote gerado por esta compra já foi consumido/ajustado.
+
+        Compras nesse estado ficam imutáveis: alterá-las bagunçaria o saldo e o
+        custo de estoque já registrados (corrige-se com uma nova compra ou perda).
+        """
+        if not self.pk:
+            return False
+        for item in self.itens.all():
+            lote = getattr(item, "lote_ingrediente", None) or getattr(item, "lote_consumivel", None)
+            if lote and (lote.quantidade_disponivel != lote.quantidade_inicial or lote.perdas.exists()):
+                return True
+        return False
+
 class CompraItem(TimeStampedModel):
     """Linha de uma compra: uma apresentação de ingrediente OU de consumível.
 

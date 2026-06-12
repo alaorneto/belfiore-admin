@@ -30,8 +30,19 @@ class ReceitaTrabalhoInline(ReceitaInlineBloqueada, ComposicaoInline):
     rotulo_quantidade_display = "Horas"
 
 @admin.register(Receita)
-class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
+class ReceitaAdmin(ProtegidoPorHistoricoAdmin, TextareaAlturaMixin, ModelAdmin):
     textarea_rows = {"modo_preparo": 10}
+    campos_protegidos = ["rendimento_formatado", "rendimento_quantidade", "rendimento_unidade"]
+    campos_editaveis_apos_protecao = {"nome", "modo_preparo"}
+    mensagem_bloqueio = (
+        "Esta receita já foi usada em produções. Por enquanto só dá pra mudar o nome "
+        "e o modo de preparo — para mudar quanto ela rende, os ingredientes, outras "
+        "receitas usadas, a mão de obra ou os custos, use o botão \"Criar nova receita "
+        "a partir desta\", no topo da página."
+    )
+
+    def esta_protegido(self, obj):
+        return receita_tem_uso_historico(obj)
 
     class Media:
         css = {"all": ("gestao/css/receita-admin-live.css",)}
@@ -70,32 +81,6 @@ class ReceitaAdmin(TextareaAlturaMixin, ModelAdmin):
             # em vez de dois campos readonly crus ("450,000" + "Gramas").
             return ["nome", "rendimento_formatado", "modo_preparo"]
         return super().get_fields(request, obj)
-
-    def get_readonly_fields(self, request, obj=None):
-        readonly_fields = list(super().get_readonly_fields(request, obj))
-        if receita_tem_uso_historico(obj):
-            for field in ["rendimento_formatado", "rendimento_quantidade", "rendimento_unidade"]:
-                if field not in readonly_fields:
-                    readonly_fields.append(field)
-        return readonly_fields
-
-    def has_delete_permission(self, request, obj=None):
-        return super().has_delete_permission(request, obj)
-
-    def save_model(self, request, obj, form, change):
-        if change and receita_tem_uso_historico(obj):
-            campos_permitidos = {"nome", "modo_preparo"}
-            campos_bloqueados = set(form.changed_data) - campos_permitidos
-            if campos_bloqueados:
-                messages.error(
-                    request,
-                    "Esta receita já foi usada em produções. Por enquanto só dá pra mudar o nome "
-                    "e o modo de preparo — para mudar quanto ela rende, os ingredientes, outras "
-                    "receitas usadas, a mão de obra ou os custos, use o botão \"Criar nova receita "
-                    "a partir desta\", no topo da página.",
-                )
-                return
-        super().save_model(request, obj, form, change)
 
     def get_change_form_alert(self, request, obj=None):
         if obj is None:

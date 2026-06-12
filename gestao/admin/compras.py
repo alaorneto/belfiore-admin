@@ -82,34 +82,21 @@ class CompraItemInline(CompraItemDisplayMixin, CompraInlineBloqueada, TabularInl
         return numero_html(obj.quantidade)
 
 @admin.register(Compra)
-class CompraAdmin(ModelAdmin):
+class CompraAdmin(ProtegidoPorHistoricoAdmin, ModelAdmin):
     list_display = ["data_aquisicao", "fornecedor", "total_formatado"]
     list_filter = [("data_aquisicao", RangeDateFilter), ("fornecedor", AutocompleteSelectFilter)]
     search_fields = ["fornecedor__nome", "fornecedor__identificador"]
     autocomplete_fields = ["fornecedor"]
     inlines = [CompraItemInline]
+    campos_protegidos = ["fornecedor", "data_aquisicao", "observacoes"]
+    mensagem_bloqueio = (
+        "Esta compra já gerou movimentos no estoque (entradas usadas ou ajustadas) e não "
+        "pode mais ser alterada. Para corrigir um erro, registre uma nova compra com os "
+        "dados certos — ou lance uma perda de estoque, se for o caso."
+    )
 
-    def get_readonly_fields(self, request, obj=None):
-        readonly_fields = list(super().get_readonly_fields(request, obj))
-        if compra_tem_uso_historico(obj):
-            for field in ["fornecedor", "data_aquisicao", "observacoes"]:
-                if field not in readonly_fields:
-                    readonly_fields.append(field)
-        return readonly_fields
-
-    def has_delete_permission(self, request, obj=None):
-        return super().has_delete_permission(request, obj)
-
-    def save_model(self, request, obj, form, change):
-        if change and compra_tem_uso_historico(obj) and form.changed_data:
-            messages.error(
-                request,
-                "Esta compra já gerou movimentos no estoque (entradas usadas ou ajustadas) e não "
-                "pode mais ser alterada. Para corrigir um erro, registre uma nova compra com os "
-                "dados certos — ou lance uma perda de estoque, se for o caso.",
-            )
-            return
-        super().save_model(request, obj, form, change)
+    def esta_protegido(self, obj):
+        return compra_tem_uso_historico(obj)
 
     def get_change_form_alert(self, request, obj=None):
         if obj is None:

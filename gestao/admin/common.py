@@ -307,20 +307,16 @@ class TabularInline(LocalizedAdminFieldsMixin, UnfoldTabularInline):
 class StackedInline(LocalizedAdminFieldsMixin, UnfoldStackedInline):
     extra = 0
 
+# A regra de imutabilidade por histórico vive nos modelos (Receita/Compra/Venda.
+# tem_uso_historico — é regra de negócio); estas funções só toleram ``obj=None``.
 def receita_tem_uso_historico(receita):
     return bool(receita and receita.tem_uso_historico())
 
 def compra_tem_uso_historico(compra):
-    if not compra or not compra.pk:
-        return False
-    for item in compra.itens.all():
-        lote = getattr(item, "lote_ingrediente", None) or getattr(item, "lote_consumivel", None)
-        if lote and (lote.quantidade_disponivel != lote.quantidade_inicial or lote.perdas.exists()):
-            return True
-    return False
+    return bool(compra and compra.tem_uso_historico())
 
 def venda_tem_uso_historico(venda):
-    return bool(venda and venda.pk and (venda.estoque_reservado or venda.status == StatusVenda.CANCELADA))
+    return bool(venda and venda.tem_uso_historico())
 
 def aviso_informativo_html(titulo, texto, link_texto=None, link_url=None):
     """Caixa de aviso informativo (azul) usando o componente central ``.belf-notice``."""
@@ -460,3 +456,41 @@ class CompraInlineBloqueada(InlineBloqueiaSePaiUsado):
 class VendaInlineBloqueada(InlineBloqueiaSePaiUsado):
     def pai_bloqueado(self, obj):
         return venda_tem_uso_historico(obj)
+
+class ProtegidoPorHistoricoAdmin:
+    """Mixin para admins cujo objeto fica imutável depois de entrar no histórico.
+
+    Centraliza o padrão antes repetido (com variações) em ``ReceitaAdmin``,
+    ``CompraAdmin`` e ``VendaAdmin``: quando ``esta_protegido(obj)``, os
+    ``campos_protegidos`` viram somente leitura e ``save_model`` bloqueia mudanças —
+    exceto os ``campos_editaveis_apos_protecao`` e os casos liberados por
+    ``mudanca_permitida`` (ex.: as ações de entregar/cancelar venda) —, avisando com
+    ``mensagem_bloqueio``. Cada admin só declara o que muda.
+    """
+
+    campos_protegidos = []
+    campos_editaveis_apos_protecao = ()
+    mensagem_bloqueio = "Este registro já entrou no histórico e não pode mais ser alterado."
+
+    def esta_protegido(self, obj):
+        raise NotImplementedError
+
+    def mudanca_permitida(self, request, obj, form):
+        """Hook: retornar True libera o save apesar da proteção (ex.: ações de venda)."""
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = list(super().get_readonly_fields(request, obj))
+        if self.esta_protegido(obj):
+            for field in self.campos_protegidos:
+                if field not in readonly_fields:
+                    readonly_fields.append(field)
+        return readonly_fields
+
+    def save_model(self, request, obj, form, change):
+        if change and self.esta_protegido(obj) and not self.mudanca_permitida(request, obj, form):
+            campos_bloqueados = set(form.changed_data) - set(self.campos_editaveis_apos_protecao)
+            if campos_bloqueados:
+                messages.error(request, self.mensagem_bloqueio)
+                return
+        super().save_model(request, obj, form, change)

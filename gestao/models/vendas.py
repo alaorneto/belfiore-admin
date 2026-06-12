@@ -68,6 +68,14 @@ class Venda(TimeStampedModel):
     def total(self):
         return self.subtotal - self.valor_desconto
 
+    def tem_uso_historico(self):
+        """True se a venda já movimentou estoque (reservado) ou foi cancelada.
+
+        Vendas nesse estado ficam imutáveis (só as ações de entregar/cancelar
+        podem alterá-las), para preservar o histórico de estoque e comercial.
+        """
+        return bool(self.pk and (self.estoque_reservado or self.status == StatusVenda.CANCELADA))
+
     def clean(self):
         super().clean()
         validar_data_nao_anterior(
