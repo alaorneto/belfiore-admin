@@ -183,6 +183,44 @@ class RelatorioDistribuicaoReceitaTests(GestaoBaseTestCase):
         soma_categorias = sum(c["valor"] for c in relatorio["componentes"])
         self.assertEqual(soma_categorias, relatorio["total_receita"])
 
+    # 4a-bis. Preço manual ABAIXO do sugerido: o lucro encolhe junto (vira o resíduo
+    # entre o preço efetivo e os custos), e não fica preso na margem teórica do produto.
+    def test_preco_manual_abaixo_do_sugerido_reduz_o_lucro_residual(self):
+        from gestao.services.dashboard import vendas_no_periodo
+
+        produto = self.criar_produto_com_dois_adicionais()
+        # Sugerido seria 42,69375 = custo 28,4625 + 50% de margem (14,23125).
+        produto.preco_venda_manual = Decimal("35.00")  # abaixo do sugerido
+        produto.full_clean()
+        produto.save()
+
+        venda, item = self.criar_venda(produto)
+
+        # Cobra o manual; a fotografia ainda guarda a margem teórica (50%) — que NÃO
+        # é usada como lucro nas análises.
+        self.assertEqual(item.preco_unitario, Decimal("35.000000"))
+        self.assertEqual(item.custo.subtotal_pos_adicionais_unitario, Decimal("28.462500"))
+        margem_teorica = item.custo.valor_lucro_unitario  # 14,23125
+
+        relatorio = self.relatorio_do_mes()
+        valores = self.valores_por_nome(relatorio)
+
+        # Custos categorizados independem do preço (28,4625); o lucro é o que sobra:
+        # 35,00 − 28,4625 = 6,5375 — bem menor que a margem teórica de 14,23125.
+        self.assertEqual(relatorio["total_receita"], Decimal("35.000000"))
+        self.assertEqual(relatorio["lucro"], Decimal("6.537500"))
+        self.assertLess(relatorio["lucro"], margem_teorica)
+        self.assertEqual(valores["Lucro"], relatorio["lucro"])
+        soma_categorias = sum(c["valor"] for c in relatorio["componentes"])
+        self.assertEqual(soma_categorias, relatorio["total_receita"])
+
+        # O painel (cards de Lucro/Margem) usa a mesma conta residual.
+        inicio, fim = self.MES
+        painel = vendas_no_periodo(inicio, fim)
+        self.assertEqual(painel["receita"], Decimal("35.000000"))
+        self.assertEqual(painel["custo"], Decimal("28.462500"))
+        self.assertEqual(painel["lucro"], Decimal("6.537500"))
+
     # 4b. Quantidade > 1: cada componente escala proporcionalmente à quantidade.
     def test_venda_com_quantidade_maior_que_um_multiplica_cada_componente(self):
         produto = self.criar_produto_com_dois_adicionais()
