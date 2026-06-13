@@ -222,6 +222,56 @@ class KitTests(GestaoBaseTestCase):
         self.assertEqual(item.custo.custo_ingredientes_unitario, Decimal("2.00"))
         self.assertEqual(item.custo.subtotal_pos_adicionais_unitario, Decimal("8.60"))
 
+    def test_lucro_do_kit_e_residual_no_relatorio_e_no_painel(self):
+        """Para kit, o lucro também é o resíduo: preço do kit − custo agregado dos
+        componentes (não a margem teórica). Vender mais barato encolhe o lucro."""
+        from gestao.services.dashboard import vendas_no_periodo
+        from gestao.services.relatorios import distribuicao_receita_por_componente
+
+        produto_a, produto_b = self._produtos_para_kit()
+        kit = self._criar_kit(produto_a, produto_b, preco_manual="20.00")
+        self._estocar_componentes(produto_a, produto_b)
+        self._vender_kit(kit, "1")  # vendido em 2026-03-12 pelo preço próprio (20,00)
+
+        inicio, fim = intervalo_mes(date(2026, 3, 1))
+        relatorio = distribuicao_receita_por_componente(inicio, fim)
+        valores = {componente["nome"]: componente["valor"] for componente in relatorio["componentes"]}
+
+        # Custo agregado dos componentes = 8,60: receitas 5,00 (redistribuídas 100% em
+        # Ingredientes, pois a massa só tem farinha) + ingredientes 2,00 + consumíveis
+        # 1,00 + adicional 0,60. (independe do preço cobrado)
+        self.assertEqual(valores["Ingredientes"], Decimal("7.000000"))  # 2,00 + 5,00
+        self.assertEqual(valores["Consumíveis"], Decimal("1.000000"))
+        self.assertEqual(valores["Adicional — Embalagem especial"], Decimal("0.600000"))
+        self.assertEqual(relatorio["total_receita"], Decimal("20.000000"))
+        # Lucro residual = 20,00 − 8,60 = 11,40 (e a soma fecha com a receita).
+        self.assertEqual(relatorio["lucro"], Decimal("11.400000"))
+        self.assertEqual(
+            sum(componente["valor"] for componente in relatorio["componentes"]),
+            relatorio["total_receita"],
+        )
+
+        # O painel (cards de Lucro/Margem) chega ao mesmo resíduo.
+        painel = vendas_no_periodo(inicio, fim)
+        self.assertEqual(painel["receita"], Decimal("20.000000"))
+        self.assertEqual(painel["custo"], Decimal("8.600000"))
+        self.assertEqual(painel["lucro"], Decimal("11.400000"))
+
+    def test_kit_vendido_mais_barato_encolhe_o_lucro_residual(self):
+        from gestao.services.relatorios import distribuicao_receita_por_componente
+
+        produto_a, produto_b = self._produtos_para_kit()
+        # Custo agregado é 8,60; vende o kit por 9,50 (bem abaixo de um preço "cheio").
+        kit = self._criar_kit(produto_a, produto_b, preco_manual="9.50")
+        self._estocar_componentes(produto_a, produto_b)
+        self._vender_kit(kit, "1")
+
+        inicio, fim = intervalo_mes(date(2026, 3, 1))
+        relatorio = distribuicao_receita_por_componente(inicio, fim)
+
+        self.assertEqual(relatorio["total_receita"], Decimal("9.500000"))
+        self.assertEqual(relatorio["lucro"], Decimal("0.900000"))  # 9,50 − 8,60
+
     # --- Telas ---
 
     def test_telas_de_kit_respondem_com_vitrine_e_composicao(self):
